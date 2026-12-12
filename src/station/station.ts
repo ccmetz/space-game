@@ -1,3 +1,11 @@
+import {
+  actions,
+  controlStorageKey,
+  readControls,
+  stationKey,
+  type StationControls,
+  type StationAction,
+} from './controls.ts';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -287,7 +295,17 @@ export function interactionAt(x: number, z: number) {
 }
 
 export function createStation(onBoard: () => void = () => {}) {
+  let controls = readControls();
+  let capture = () => {};
+  let releaseMouse = () => {};
   const store = createStore({
+    controls,
+    controlsSaved: true,
+    captured: false,
+    captureFailed: false,
+    running: false,
+    autoRun: false,
+    mapVisible: true,
     room: 'Your quarters',
     paused: false,
     ready: false,
@@ -304,22 +322,44 @@ export function createStation(onBoard: () => void = () => {}) {
   let turn = (_x: number, _y: number) => {};
   function pause(paused: boolean) {
     keys.clear();
-    store.update({ paused });
+    store.update({ paused, autoRun: false });
+    if (paused) releaseMouse();
+    else capture();
+  }
+  function press(key: string) {
+    if (store.getSnapshot().paused) return;
+    const code = stationKey(key);
+    if (code === controls.bindings.forward || code === controls.bindings.back)
+      store.update({ autoRun: false });
+    keys.add(code);
   }
   return {
     getSnapshot: store.getSnapshot,
     subscribe: store.subscribe,
-    press: (key: string) => {
-      if (!store.getSnapshot().paused) keys.add(key);
-    },
-    release: (key: string) => {
-      keys.delete(key);
+    press,
+    release: (key: string) => keys.delete(stationKey(key)),
+    setControls(next: StationControls) {
+      keys.clear();
+      if (next.bindings.run !== controls.bindings.run) store.update({ running: false });
+      controls = next;
+      let controlsSaved = true;
+      try {
+        localStorage.setItem(controlStorageKey, JSON.stringify(next));
+      } catch {
+        controlsSaved = false;
+      }
+      store.update({ controls, controlsSaved, captureFailed: false, autoRun: false });
+      if (controls.mode === 'follow') releaseMouse();
     },
     look: (x: number, y: number) => turn(x, y),
     togglePause: () => pause(!store.getSnapshot().paused),
     interact: () => interact(),
     start(canvas: HTMLCanvasElement, character: Readonly<Character>) {
       store.update({
+        captured: false,
+        captureFailed: false,
+        autoRun: false,
+        running: false,
         room: 'Your quarters',
         paused: false,
         ready: false,
@@ -338,6 +378,8 @@ export function createStation(onBoard: () => void = () => {}) {
       let graphics: ReturnType<typeof createRenderer> | undefined;
       const cleanup = () => {
         events.abort();
+        releaseMouse();
+        releaseMouse = capture = () => {};
         keys.clear();
         interact = () => {};
         turn = () => {};
@@ -1313,25 +1355,99 @@ export function createStation(onBoard: () => void = () => {}) {
         };
         let yaw = Math.PI;
         let pitch = 0.035;
-        turn = (x, y) => {
-          if (store.getSnapshot().paused) return;
-          yaw -= x * 0.006;
-          pitch = THREE.MathUtils.clamp(pitch + y * 0.004, -0.2, 0.65);
-        };
+        let movementYaw = yaw;
+        let lastForward = 0;
+        let lastSide = 0;
+        let followDelay = 0;
         const options = { signal: events.signal };
         let drag: { id: number; x: number; y: number } | undefined;
+        const captured = () => document.pointerLockElement === canvas;
+        const unavailable = () => {
+          if (!events.signal.aborted && controls.mode === 'mouse')
+            store.update({ captureFailed: true });
+        };
+        // Browsers require a click or key press for pointer lock. Some return
+        // a promise and others report denial only through pointerlockerror.
+        capture = () => {
+          if (controls.mode !== 'mouse' || captured() || store.getSnapshot().paused) return;
+          if (!canvas.requestPointerLock) return unavailable();
+          try {
+            canvas.requestPointerLock()?.catch(unavailable);
+          } catch {
+            unavailable();
+          }
+        };
+        releaseMouse = () => {
+          drag = undefined;
+          if (captured()) document.exitPointerLock();
+        };
+        document.addEventListener('pointerlockerror', unavailable, options);
+        document.addEventListener(
+          'pointerlockchange',
+          () => {
+            if (captured()) {
+              if (store.getSnapshot().paused || controls.mode !== 'mouse') return releaseMouse();
+              store.update({ captured: true, captureFailed: false });
+            } else if (store.getSnapshot().captured) {
+              // Escape can be swallowed by the browser when it unlocks the mouse.
+              store.update({ captured: false });
+              pause(true);
+            }
+          },
+          options,
+        );
+        const center = () => {
+          yaw = player.group.rotation.y;
+          pitch = 0.035;
+          followDelay = 0;
+        };
+        turn = (x, y) => {
+          if (store.getSnapshot().paused) return;
+          yaw -= x * 0.006 * controls.sensitivity;
+          pitch = THREE.MathUtils.clamp(
+            pitch + y * 0.004 * controls.sensitivity * (controls.inverted ? -1 : 1),
+            -0.38,
+            0.85,
+          );
+          // Dragging lets laptop players glance around while continuing along
+          // the same path. Arrow keys and captured mouse movement steer directly.
+          if (!drag || controls.mode === 'mouse') movementYaw = yaw;
+          followDelay = 0.85;
+        };
         canvas.addEventListener(
           'pointerdown',
           (event) => {
             if (store.getSnapshot().paused) return;
+            if (event.button === 1) {
+              event.preventDefault();
+              center();
+              return;
+            }
+            if (captured() || event.button !== 0) return;
+            if (
+              controls.mode === 'mouse' &&
+              event.pointerType === 'mouse' &&
+              !store.getSnapshot().captureFailed
+            ) {
+              capture();
+              return;
+            }
             drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
             canvas.setPointerCapture(event.pointerId);
           },
           options,
         );
         canvas.addEventListener(
+          'mousemove',
+          (event) => {
+            if (captured()) turn(event.movementX, event.movementY);
+          },
+          options,
+        );
+        canvas.addEventListener(
           'pointermove',
           (event) => {
+            if (captured()) return;
             if (!drag || event.pointerId !== drag.id) return;
             turn(event.clientX - drag.x, event.clientY - drag.y);
             drag.x = event.clientX;
@@ -1348,36 +1464,67 @@ export function createStation(onBoard: () => void = () => {}) {
             options,
           );
         canvas.addEventListener('contextmenu', (event) => event.preventDefault(), options);
-        const movement = new Set([
-          'KeyW',
-          'KeyA',
-          'KeyS',
-          'KeyD',
-          'ArrowUp',
-          'ArrowLeft',
-          'ArrowDown',
-          'ArrowRight',
-          'ShiftLeft',
-          'ShiftRight',
-          'KeyQ',
-          'KeyR',
-        ]);
+        // Some keyboards send keydown when Caps Lock turns on and keyup when
+        // it turns off. Other keys also tell us if it changed outside the game.
+        const syncCapsLock = (event: KeyboardEvent) => {
+          if (controls.bindings.run !== 'CapsLock') return;
+          const running = event.getModifierState?.('CapsLock');
+          if (running != null && running !== store.getSnapshot().running) store.update({ running });
+        };
         window.addEventListener(
           'keydown',
           (event) => {
+            syncCapsLock(event);
+            if (event.defaultPrevented || event.metaKey || event.altKey || event.ctrlKey) return;
+            const code = stationKey(event.code);
+            const action = actions.find((name) => controls.bindings[name] === code);
             const target = event.target as HTMLElement | null;
-            if (target?.closest('input, select, textarea')) return;
-            if (movement.has(event.code)) {
+            if (
+              event.code !== 'Escape' &&
+              target?.closest?.('input, select, textarea, [contenteditable]')
+            )
+              return;
+            if (event.code === 'Escape' || action === 'pause') {
               event.preventDefault();
-              if (!store.getSnapshot().paused) keys.add(event.code);
+              if (!event.repeat) pause(!store.getSnapshot().paused);
+              return;
             }
-            if (!event.repeat && event.code === 'KeyE') interact();
-            if (!event.repeat && (event.code === 'Escape' || event.code === 'KeyP'))
-              pause(!store.getSnapshot().paused);
+            if (!action || store.getSnapshot().paused) return;
+            if (action === 'run' && code === 'CapsLock') return;
+            if (target?.closest?.('button') && (code === 'Space' || code === 'Enter')) return;
+            event.preventDefault();
+            if (event.repeat) return;
+            const state = store.getSnapshot();
+            switch (action) {
+              case 'interact':
+                interact();
+                break;
+              case 'center':
+                center();
+                break;
+              case 'autoRun':
+                store.update({ autoRun: !state.autoRun });
+                break;
+              case 'run':
+                store.update({ running: !state.running });
+                break;
+              case 'map':
+                store.update({ mapVisible: !state.mapVisible });
+                break;
+              default:
+                press(code);
+            }
           },
           options,
         );
-        window.addEventListener('keyup', (event) => keys.delete(event.code), options);
+        window.addEventListener(
+          'keyup',
+          (event) => {
+            syncCapsLock(event);
+            keys.delete(stationKey(event.code));
+          },
+          options,
+        );
         window.addEventListener(
           'blur',
           () => {
@@ -1403,7 +1550,15 @@ export function createStation(onBoard: () => void = () => {}) {
           },
           options,
         );
+        // A saved mouse preference can take effect immediately after registration.
+        // Wait until the mount settles so a Strict Mode remount cannot capture twice.
+        if (controls.mode === 'mouse' && window.navigator?.userActivation?.isActive) {
+          queueMicrotask(() => {
+            if (!events.signal.aborted) capture();
+          });
+        }
         renderer.scene.updateMatrixWorld(true);
+        const held = (action: StationAction) => keys.has(controls.bindings[action]);
         let pace = 0;
         let previous = 0;
         let publishElapsed = 0;
@@ -1415,24 +1570,26 @@ export function createStation(onBoard: () => void = () => {}) {
           const dt = previous ? Math.min((time - previous) / 1000, 0.05) : 0;
           previous = time;
           if (!store.getSnapshot().paused) {
-            yaw +=
-              (Number(keys.has('KeyQ') || keys.has('ArrowLeft')) -
-                Number(keys.has('KeyR') || keys.has('ArrowRight'))) *
-              dt *
-              1.7;
-            const forward =
-              Number(keys.has('KeyW') || keys.has('ArrowUp')) -
-              Number(keys.has('KeyS') || keys.has('ArrowDown'));
-            const side = Number(keys.has('KeyD')) - Number(keys.has('KeyA'));
+            const horizontal = Number(held('turnRight')) - Number(held('turnLeft'));
+            const vertical = Number(held('down')) - Number(held('up'));
+            if (horizontal || vertical) turn(horizontal * dt * 290, vertical * dt * 260);
+            followDelay = Math.max(0, followDelay - dt);
+            const { autoRun, running } = store.getSnapshot();
+            const forward = Number(held('forward') || autoRun) - Number(held('back'));
+            const side = Number(held('right')) - Number(held('left'));
+            // Keep a held direction fixed while the follow camera swings round.
+            // Recomputing it from the camera every frame makes strafing go in circles.
+            if (forward !== lastForward || side !== lastSide || controls.mode === 'mouse')
+              movementYaw = yaw;
+            lastForward = forward;
+            lastSide = side;
             const length = Math.hypot(forward, side) || 1;
-            const x = (Math.sin(yaw) * forward - Math.cos(yaw) * side) / length;
-            const z = (Math.cos(yaw) * forward + Math.sin(yaw) * side) / length;
+            const x = (Math.sin(movementYaw) * forward - Math.cos(movementYaw) * side) / length;
+            const z = (Math.cos(movementYaw) * forward + Math.sin(movementYaw) * side) / length;
             // Ease up to speed on the first few steps. Release stops movement
             // immediately so the player can still line up with a nearby terminal.
             const targetPace =
-              keys.has('ShiftLeft') || keys.has('ShiftRight')
-                ? characterSpeeds.run
-                : characterSpeeds.walk;
+              autoRun || running || held('sprint') ? characterSpeeds.run : characterSpeeds.walk;
             pace = forward || side ? THREE.MathUtils.damp(pace, targetPace, 11, dt) : 0;
             const distance = dt * pace;
             const position = player.group.position;
@@ -1460,6 +1617,12 @@ export function createStation(onBoard: () => void = () => {}) {
                 ) * Math.min(1, dt * 12);
             }
             const traveled = Math.hypot(position.x - previousX, position.z - previousZ);
+            if (controls.mode === 'follow' && traveled > 0 && !drag && followDelay === 0) {
+              const difference = player.group.rotation.y - yaw;
+              yaw +=
+                Math.atan2(Math.sin(difference), Math.cos(difference)) * (1 - Math.exp(-4 * dt));
+              pitch = THREE.MathUtils.damp(pitch, 0.035, 3, dt);
+            }
             transit.rotation.y += dt * 0.18;
             shuttle.update(dt, time, 0.55, false);
             spindle.rotation.y += dt * 0.065;

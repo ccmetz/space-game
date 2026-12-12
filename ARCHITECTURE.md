@@ -15,6 +15,7 @@ and the conventions to follow as those features are added.
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `src/main.tsx`               | Creates the game controller and mounts React in Strict Mode.                                                                               |
 | `src/game.ts`                | Connects the modules, owns session state and game actions, and coordinates the frame loop and runtime cleanup.                             |
+| `src/station/controls.ts`    | Defines station key bindings, camera preferences, and how saved controls are validated.                                                    |
 | `src/station/station.ts`     | Owns station layout, collision, walking input, crew dialogue, room state, rendering, and cleanup.                                          |
 | `src/character/model.ts`     | Builds the shared character model, fitted hairstyles, facial features, skeletons, and walking/running poses for registration and gameplay. |
 | `src/character/character.ts` | Owns character appearance and class catalogs, registration state, validation, and local storage.                                           |
@@ -98,7 +99,10 @@ The station batches static panels by sector, material, and camera collision. It 
 profile and reuses the flight planet and ship models for the view through the observation windows.
 Its floor footprint and furniture bounds control collision; crew and objects offer nearby interactions.
 A bunk, welcome terminal, navigation table, dispenser, and shuttle boarding point are usable.
-Keyboard and touch movement follow camera direction. Dragging the canvas or using Q/R rotates the camera.
+Station movement starts relative to the camera. Auto-follow keeps the movement direction steady as
+the camera turns behind the player. Mouse look uses pointer lock and pauses on capture loss.
+Dragging and arrow-key look remain available without capture. The station pause menu saves camera
+preferences and bindings locally. Touch buttons use the same actions as the keyboard.
 Interacting with the nearby shuttle boarding point switches to `FlightApp` and the existing ship selection/flight flow.
 The flight introduction can return to the station. Each scene unmount cleans up its own runtime.
 Station position and conversations reset when leaving the scene or reloading.

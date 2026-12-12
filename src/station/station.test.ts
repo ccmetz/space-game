@@ -77,6 +77,167 @@ describe('station exploration', () => {
     }
   });
 
+  it('keeps sideways movement straight during follow and cancels auto-run on pause', () => {
+    const target = new EventTarget();
+    vi.stubGlobal('window', target);
+    vi.stubGlobal(
+      'document',
+      Object.assign(new EventTarget(), { createElement: () => ({ getContext: () => null }) }),
+    );
+    const station = createStation();
+    const cleanup = station.start(
+      new EventTarget() as HTMLCanvasElement,
+      createCharacter().getSnapshot(),
+    );
+    let time = 1000;
+    const advance = () => {
+      for (let frame = 0; frame < 20; frame++) runtime.frame((time += 50));
+    };
+    try {
+      runtime.frame(time);
+      station.press('KeyD');
+      advance();
+      station.release('KeyD');
+      const moved = station.getSnapshot();
+      expect(moved.x).toBeGreaterThan(1);
+      expect(moved.z).toBeCloseTo(stationSpawn.z);
+      expect(moved.heading).toBeCloseTo(Math.PI * 0.5, 0);
+      target.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyC' }));
+      advance();
+      expect(station.getSnapshot().x).toBeGreaterThan(moved.x + 2);
+      station.togglePause();
+      advance();
+      const stopped = station.getSnapshot().x;
+      station.togglePause();
+      advance();
+      expect(station.getSnapshot().x).toBe(stopped);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('follows Caps Lock on both key events and keeps other run bindings as toggles', () => {
+    const target = new EventTarget();
+    vi.stubGlobal('window', target);
+    vi.stubGlobal(
+      'document',
+      Object.assign(new EventTarget(), { createElement: () => ({ getContext: () => null }) }),
+    );
+    const station = createStation();
+    const cleanup = station.start(
+      new EventTarget() as HTMLCanvasElement,
+      createCharacter().getSnapshot(),
+    );
+    const key = (type: string, code: string, locked: boolean) =>
+      target.dispatchEvent(
+        Object.assign(new Event(type), {
+          code,
+          getModifierState: (name: string) => name === 'CapsLock' && locked,
+        }),
+      );
+    try {
+      key('keydown', 'CapsLock', true);
+      expect(station.getSnapshot().running).toBe(true);
+      key('keyup', 'CapsLock', false);
+      expect(station.getSnapshot().running).toBe(false);
+
+      key('keydown', 'KeyW', true);
+      key('keyup', 'CapsLock', true);
+      expect(station.getSnapshot().running).toBe(true);
+      key('keydown', 'CapsLock', false);
+      expect(station.getSnapshot().running).toBe(false);
+
+      const { controls } = station.getSnapshot();
+      station.setControls({ ...controls, bindings: { ...controls.bindings, run: 'KeyT' } });
+      key('keydown', 'KeyT', false);
+      key('keyup', 'KeyT', false);
+      expect(station.getSnapshot().running).toBe(true);
+      key('keydown', 'KeyT', false);
+      expect(station.getSnapshot().running).toBe(false);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('restores remapped controls, handles captured mouse motion and pauses on unlock', () => {
+    let saved = '';
+    vi.stubGlobal('localStorage', {
+      getItem: () => saved || null,
+      setItem: (_key: string, value: string) => {
+        saved = value;
+      },
+    });
+    const original = createStation();
+    const settings = original.getSnapshot().controls;
+    original.setControls({
+      ...settings,
+      mode: 'mouse',
+      bindings: { ...settings.bindings, forward: 'KeyI' },
+    });
+    const station = createStation();
+    const target = new EventTarget();
+    const doc = Object.assign(new EventTarget(), {
+      createElement: () => ({ getContext: () => null }),
+      pointerLockElement: null as HTMLCanvasElement | null,
+      exitPointerLock: () => {
+        doc.pointerLockElement = null;
+        doc.dispatchEvent(new Event('pointerlockchange'));
+      },
+    });
+    const canvas = Object.assign(new EventTarget(), {
+      requestPointerLock: () => {
+        doc.pointerLockElement = canvas;
+        doc.dispatchEvent(new Event('pointerlockchange'));
+      },
+    }) as unknown as HTMLCanvasElement;
+    vi.stubGlobal('document', doc);
+    vi.stubGlobal('window', target);
+    const cleanup = station.start(canvas, createCharacter().getSnapshot());
+    try {
+      station.togglePause();
+      station.togglePause();
+      expect(station.getSnapshot().captured).toBe(true);
+      canvas.dispatchEvent(Object.assign(new Event('mousemove'), { movementX: 100, movementY: 0 }));
+      target.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyI' }));
+      for (let frame = 0; frame < 18; frame++) runtime.frame(1000 + frame * 50);
+      expect(station.getSnapshot().heading).toBeCloseTo(Math.PI - 0.6);
+      expect(station.getSnapshot().x).toBeGreaterThan(0.4);
+      doc.exitPointerLock();
+      expect(station.getSnapshot().paused).toBe(true);
+      expect(station.getSnapshot().captured).toBe(false);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('keeps drag look available when the browser refuses mouse capture', async () => {
+    vi.stubGlobal('window', new EventTarget());
+    vi.stubGlobal(
+      'document',
+      Object.assign(new EventTarget(), { createElement: () => ({ getContext: () => null }) }),
+    );
+    const station = createStation();
+    const canvas = Object.assign(new EventTarget(), {
+      requestPointerLock: () => Promise.reject(new Error('Capture denied')),
+      setPointerCapture: () => {},
+    }) as unknown as HTMLCanvasElement;
+    const cleanup = station.start(canvas, createCharacter().getSnapshot());
+    try {
+      station.togglePause();
+      station.setControls({ ...station.getSnapshot().controls, mode: 'mouse', sensitivity: 0.5 });
+      station.togglePause();
+      await Promise.resolve();
+      expect(station.getSnapshot().captureFailed).toBe(true);
+      const pointer = { pointerId: 1, button: 0, pointerType: 'mouse', clientX: 0, clientY: 0 };
+      canvas.dispatchEvent(Object.assign(new Event('pointerdown'), pointer));
+      canvas.dispatchEvent(Object.assign(new Event('pointermove'), pointer, { clientX: 100 }));
+      runtime.frame(1000);
+      expect(station.getSnapshot().heading).toBeCloseTo(Math.PI - 0.3);
+    } finally {
+      cleanup();
+    }
+  });
+
   it('starts in the player’s quarters and connects every room through walkable doors', () => {
     const station = createStation();
     expect(station.getSnapshot().room).toBe('Your quarters');

@@ -2525,3 +2525,133 @@ h1 em {
     height: 330px;
   }
 }
+
+.station-settings {
+  width: min(580px, 94vw);
+  max-height: 92dvh;
+  overflow: auto;
+  background: var(--background);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 14px;
+}
+.station-settings header,
+.station-settings footer,
+.station-settings .binding-list button,
+.look-speed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.station-settings header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--background);
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--line);
+}
+.station-settings h2 {
+  margin: 4px 0 0;
+  font:
+    500 24px 'Chakra Petch',
+    sans-serif;
+}
+.station-settings .resume-station {
+  background: var(--accent);
+  color: var(--button-text);
+  font-weight: 600;
+}
+.station-options {
+  padding: 18px 22px;
+}
+.station-options fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.station-options legend,
+.station-options summary {
+  font-weight: 600;
+  padding: 0;
+}
+.station-options summary {
+  cursor: pointer;
+}
+.station-options details {
+  border-block: 1px solid var(--line);
+  padding: 16px 0;
+  margin-top: 18px;
+}
+.station-options p,
+.camera-modes span {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.camera-modes,
+.binding-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+.camera-modes button {
+  text-align: left;
+}
+.camera-modes span {
+  display: block;
+  margin-top: 6px;
+}
+.station-settings button[aria-pressed='true'],
+.station-settings button:hover:not(.resume-station) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.station-settings input {
+  accent-color: var(--accent);
+}
+.look-speed {
+  margin: 18px 0;
+}
+.look-speed input {
+  flex: 1;
+  min-width: 0;
+}
+.look-speed output {
+  min-width: 4ch;
+  text-align: right;
+}
+.station-settings .binding-list button {
+  padding: 8px 10px;
+  text-align: left;
+  scroll-margin-top: 110px;
+}
+.binding-list kbd {
+  background: var(--background);
+  padding: 5px 8px;
+  border-radius: 4px;
+  color: var(--accent);
+}
+@media (max-width: 520px) {
+  .camera-modes,
+  .binding-list {
+    grid-template-columns: 1fr;
+  }
+  .station-settings header,
+  .station-options {
+    padding: 14px;
+  }
+  .station-settings h2 {
+    font-size: 19px;
+  }
+  .station-settings button,
+  .station-actions button {
+    padding: 10px;
+  }
+  .station-settings .eyebrow {
+    display: none;
+  }
+}

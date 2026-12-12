@@ -34,6 +34,31 @@ flight controls and handling for now.
 
 ## Controls
 
+### Station
+
+Open **Pause / Controls** to change camera mode, look sensitivity, vertical
+inversion, or key bindings. Preferences are saved in this browser when storage
+is available. Assigning a key that's already in use swaps the two actions.
+
+**Auto-follow** is the default. Drag to look around while moving, then release
+to let the camera settle behind you. **Mouse look** captures the pointer on
+resume or when you click the scene. Escape releases the pointer and pauses.
+If capture is unavailable, use drag or the arrow keys.
+
+| Default input     | Action                                                        |
+| ----------------- | ------------------------------------------------------------- |
+| W / A / S / D     | Move                                                          |
+| Arrow keys        | Turn and tilt the camera                                      |
+| R or middle click | Recenter behind the character                                 |
+| Shift             | Hold to sprint                                                |
+| Caps Lock         | On to run, off to walk                                        |
+| C                 | Toggle auto-run. Forward, backward, or pause also cancels it. |
+| E                 | Interact                                                      |
+| M                 | Show or hide the station map                                  |
+| P / Escape        | Pause or resume                                               |
+
+### Flight
+
 | Key        | Action                         |
 | ---------- | ------------------------------ |
 | W / S      | Pitch up / down                |
