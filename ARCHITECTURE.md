@@ -93,6 +93,9 @@ reset when the runtime restarts or the page reloads.
 `App.tsx` shows character registration first, prefilled with the last saved character.
 Confirming registration mounts `Station`, which owns its canvas and starts the player in their quarters.
 The station has an enclosed circular promenade with four radial passages leading to furnished rooms.
+The residential corridor opens into a double-height central concourse on the inner edge of the ring.
+The station batches static panels by sector, material, and camera collision. It uses a dedicated lighting
+profile and reuses the flight planet and ship models for the view through the observation windows.
 Its floor footprint and furniture bounds control collision; crew and objects offer nearby interactions.
 A bunk, welcome terminal, navigation table, dispenser, and shuttle boarding point are usable.
 Keyboard and touch movement follow camera direction. Dragging the canvas or using Q/R rotates the camera.
@@ -105,9 +108,10 @@ Station labels own canvas textures, which are disposed alongside input listeners
 Character registration renders its shared character model on demand when appearance, rotation, or size changes.
 The Walk and Run preview controls enable a frame loop using the same animation as station movement.
 Its preview owns and disposes its renderer, resize observer, model resources, environment and shadow maps, and pointer listeners.
-The character model owns limb skeletons and blends walking, running, and idle poses. The station passes
-actual distance traveled per frame, so collision stops the stepping animation. Hip height and knee/ankle
-angles follow ground-level foot targets, while elbows and the torso provide opposing upper-body movement.
+The preview, player, and crew share a cached [crew asset](src/character/ASSETS.md). Each character
+clones the skeleton and owns a separate animation mixer. Walking and sprinting share a stride phase
+based on actual distance traveled, so collision stops the stepping animation. The asset build corrects
+foot contact in the source clips. If the GLB cannot load, the procedural character remains playable.
 Character animation moves an inner group; the outer group keeps the station position and ground shadow stable.
 Returning to character editing unmounts flight and cleans up its runtime.
 Character choices persist only on confirmation; blocked storage keeps them usable

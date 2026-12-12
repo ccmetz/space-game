@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   canStand,
+  concourse,
+  residential,
   createStation,
   interactionAt,
   promenade,
@@ -60,8 +62,15 @@ describe('station exploration', () => {
       runtime.frame(1000);
       const headings = crewModels.map((model) => model!.rotation.y);
       station.press('KeyW');
-      for (let frame = 1; frame <= 120; frame++) runtime.frame(1000 + frame * 50);
-      expect(station.getSnapshot().z).toBeLessThan(stationSpawn.z - 5);
+      station.press('ShiftLeft');
+      const route = new Set<string>();
+      for (let frame = 1; frame <= 180; frame++) {
+        runtime.frame(1000 + frame * 50);
+        route.add(station.getSnapshot().room);
+      }
+      expect([...route]).toEqual(['Your quarters', residential.name, concourse.name]);
+      expect(station.getSnapshot().z).toBeGreaterThan(19);
+      expect(station.getSnapshot().z).toBeLessThan(20);
       crewModels.forEach((model, index) => expect(model!.rotation.y).toBe(headings[index]));
     } finally {
       cleanup();
@@ -99,7 +108,14 @@ describe('station exploration', () => {
         }
       }
     }
-    expect(reachedRooms).toEqual(new Set([...rooms.map((room) => room.name), promenade.name]));
+    expect(reachedRooms).toEqual(
+      new Set([
+        ...rooms.map((room) => room.name),
+        promenade.name,
+        concourse.name,
+        residential.name,
+      ]),
+    );
     for (const door of ['0,36', '0,-36', '36,0', '-36,0']) expect(visited.has(door)).toBe(true);
     // The extra crew must leave the routes open and remain approachable for a chat.
     for (const npc of crew) {
@@ -111,7 +127,9 @@ describe('station exploration', () => {
   it('blocks the hull, interior walls, and furniture while leaving doorways open', () => {
     for (const [x, z] of [
       [0, 0],
-      [0, 25.8],
+      [0, 18.8],
+      [5, 27],
+      [-6, 45],
       [20, 35],
       [11, 50],
       [0, 62],
@@ -120,6 +138,7 @@ describe('station exploration', () => {
     ]) {
       expect(canStand(x, z)).toBe(false);
     }
+    expect(canStand(0, 19.5)).toBe(true);
     expect(canStand(0, 36)).toBe(true);
     expect(canStand(0, 40)).toBe(true);
     for (let angle = 0; angle < Math.PI * 2; angle += 0.02) {

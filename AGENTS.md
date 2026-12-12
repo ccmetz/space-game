@@ -10,6 +10,12 @@ The player will be able to fly around the galaxy, explore planets, collect resou
 Read [ARCHITECTURE.md](ARCHITECTURE.md) for module responsibilities, state ownership,
 React integration, runtime lifecycle, and test organization before changing the project structure.
 
+## Third-party assets
+
+- Prefer CC0 assets when possible to keep the game easy to modify and redistribute.
+- Record every third-party asset in [ASSET_CREDITS.md](ASSET_CREDITS.md), even when attribution is optional. Include models, animations, textures, fonts, music, and sound effects.
+- When adding or replacing an asset, verify its license and document the creator, source link, license, where the game uses it, and any modifications. Include any notices the license requires.
+
 ## Verification
 
 Run the following commands to verify your work:

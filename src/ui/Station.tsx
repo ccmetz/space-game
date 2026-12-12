@@ -1,6 +1,13 @@
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import type { Game } from '../game.ts';
-import { promenade, rooms } from '../station/station.ts';
+import {
+  promenade,
+  rooms,
+  residential,
+  concourse,
+  galleryAngle,
+  galleryRadius,
+} from '../station/station.ts';
 
 export function Station({ game, themeSelector }: { game: Game; themeSelector: ReactNode }) {
   const state = useSyncExternalStore(game.station.subscribe, game.station.getSnapshot);
@@ -9,7 +16,10 @@ export function Station({ game, themeSelector }: { game: Game; themeSelector: Re
   useEffect(() => {
     if (canvas.current) return game.station.start(canvas.current, game.character.getSnapshot());
   }, [game]);
-  const room = rooms.find((item) => item.name === state.room) ?? promenade;
+  const room =
+    [...rooms, residential, concourse].find((item) => item.name === state.room) ?? promenade;
+  const arcX = galleryRadius * Math.sin(galleryAngle);
+  const arcZ = galleryRadius * Math.cos(galleryAngle);
   return (
     <main className="station-app">
       <canvas
@@ -38,6 +48,11 @@ export function Station({ game, themeSelector }: { game: Game; themeSelector: Re
             fill="none"
             stroke="currentColor"
             strokeWidth="8"
+            opacity="0.3"
+          />
+          <path
+            d={`M ${80 - arcX} ${80 + arcZ} A ${galleryRadius} ${galleryRadius} 0 0 0 ${80 + arcX} ${80 + arcZ} L ${80 + 26 * Math.sin(galleryAngle)} ${80 + 26 * Math.cos(galleryAngle)} A 26 26 0 0 1 ${80 - 26 * Math.sin(galleryAngle)} ${80 + 26 * Math.cos(galleryAngle)} Z`}
+            fill="currentColor"
             opacity="0.3"
           />
           {rooms.map((item) => {

@@ -1,3 +1,5 @@
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import crewUrl from './crew.glb?url&inline';
 import * as THREE from 'three';
 import { expect, test, vi } from 'vitest';
 import { createCharacter, hairStyles } from './character.ts';
@@ -91,7 +93,7 @@ test('detailed characters retain moving limbs and release their owned graphics r
     limb.rotation.x = 0.45;
     expect(new THREE.Box3().setFromObject(limb)).not.toEqual(before);
   }
-  expect(textures.size).toBe(3);
+  expect(textures.size).toBe(4);
   expect(skeletons.size).toBe(4);
   const disposals = [...geometries, ...materials, ...textures, ...skeletons].map((resource) =>
     vi.spyOn(resource, 'dispose'),
@@ -186,4 +188,55 @@ test.each(['walk', 'run'] as const)('%s stays smooth through lift-off and landin
   // radians/s². Allow athletic motion, but reject those abrupt reversals.
   expect(peakAcceleration).toBeLessThan(800);
   model.dispose();
+});
+
+test('the shipped rig walks and runs independently of idle crew and keeps its boots above deck', async () => {
+  const data = await fetch(crewUrl).then((response) => response.arrayBuffer());
+  const template = await new GLTFLoader().parseAsync(data, '');
+  const appearance = createCharacter().getSnapshot();
+  const player = createCharacterModel(appearance, template);
+  const crew = createCharacterModel(appearance, template);
+  const foot = player.group.getObjectByName('foot_l')!;
+  const idleFoot = crew.group.getObjectByName('foot_l')!;
+  const point = new THREE.Vector3();
+  const idlePose = idleFoot.getWorldPosition(point).clone();
+  const boots = player.group.getObjectByName('Mannequin_1') as THREE.SkinnedMesh;
+  const rest = boots.geometry.getAttribute('position');
+  const soles = Array.from({ length: rest.count }, (_, i) => i).filter((i) => rest.getY(i) < 0.22);
+  function measureStride(speed: number) {
+    let lift = 0;
+    let lowest = Infinity;
+    let largestGap = 0;
+    for (let frame = 0; frame < 120; frame++) {
+      player.animate(1 / 60, speed);
+      if (frame < 45) continue;
+      player.group.updateMatrixWorld(true);
+      lift = Math.max(lift, foot.getWorldPosition(point).y);
+      let floor = Infinity;
+      for (const i of soles)
+        floor = Math.min(
+          floor,
+          boots.getVertexPosition(i, point).applyMatrix4(boots.matrixWorld).y,
+        );
+      lowest = Math.min(lowest, floor);
+      largestGap = Math.max(largestGap, floor);
+    }
+    return { lift, lowest, largestGap };
+  }
+  // Walking needs a grounded stance and enough clearance to swing the other
+  // boot through without lifting the knee into a marching pose.
+  const walk = measureStride(characterSpeeds.walk);
+  const run = measureStride(characterSpeeds.run);
+  expect(Math.abs(walk.lowest)).toBeLessThan(0.01);
+  expect(walk.largestGap).toBeLessThan(0.012);
+  expect(walk.lift).toBeGreaterThan(0.17);
+  expect(walk.lift).toBeLessThan(0.25);
+  expect(Math.abs(run.lowest)).toBeLessThan(0.01);
+  expect(run.lift).toBeGreaterThan(0.4);
+  expect(run.largestGap).toBeGreaterThan(0.05);
+  expect(idleFoot.getWorldPosition(point)).toEqual(idlePose);
+  player.animate(1, 0);
+  expect(foot.getWorldPosition(point).y).toBeLessThan(0.13);
+  player.dispose();
+  crew.dispose();
 });

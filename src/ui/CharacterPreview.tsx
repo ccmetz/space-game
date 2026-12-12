@@ -1,11 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import {
-  characterSpeeds,
-  createCharacterModel,
-  type CharacterAppearance,
-} from '../character/model.ts';
+import { characterSpeeds, createCrewMember, type CharacterAppearance } from '../character/model.ts';
 
 export function CharacterPreview({
   appearance,
@@ -24,7 +20,7 @@ export function CharacterPreview({
     const element = canvas.current;
     if (!element) return;
     let renderer: THREE.WebGLRenderer | undefined;
-    const model = createCharacterModel({ skin, hair, hairstyle, suit });
+    const model = createCrewMember({ skin, hair, hairstyle, suit });
     const events = new AbortController();
     let observer: ResizeObserver | undefined;
     let environment: THREE.WebGLRenderTarget | undefined;
@@ -65,8 +61,8 @@ export function CharacterPreview({
       scene.environment = environment.texture;
       scene.environmentIntensity = 0.45;
       const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 20);
-      camera.position.set(0, portrait ? 1.92 : 1.2, portrait ? 1.05 : 3.8);
-      camera.lookAt(0, portrait ? 1.86 : 1.08, 0);
+      camera.position.set(0, portrait ? 1.72 : 1.1, portrait ? 0.87 : 3.78);
+      camera.lookAt(0, portrait ? 1.64 : 0.94, 0);
       scene.add(model.group, new THREE.HemisphereLight('#c5d9ef', '#35404b', 0.7));
       const light = new THREE.DirectionalLight('#ffe9d5', 2.6);
       light.position.set(-3, 4, 5);
@@ -102,13 +98,21 @@ export function CharacterPreview({
         camera.updateProjectionMatrix();
         draw();
       };
+      void model.ready
+        .then(() => {
+          if (disposed) return;
+          // Start on a stride so the first frame already shows the chosen gait.
+          if (motion !== 'pose') model.animate(0.32, characterSpeeds[motion]);
+          draw();
+        })
+        .catch(() => reportError(true));
       observer = new ResizeObserver(resize);
       observer.observe(element);
       resize();
       if (motion !== 'pose') {
         let previous = 0;
         graphics.setAnimationLoop((time) => {
-          const delta = previous ? (time - previous) / 1000 : 0;
+          const delta = previous ? Math.min(0.05, (time - previous) / 1000) : 0;
           previous = time;
           model.animate(delta, characterSpeeds[motion]);
           draw();

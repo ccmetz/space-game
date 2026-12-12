@@ -1,15 +1,18 @@
 import * as THREE from 'three';
+import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import { clone } from 'three/addons/utils/SkeletonUtils.js';
+import crewUrl from './crew.glb?url';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { hairColors, skinTones, suitColors, type Character } from './character.ts';
 
 export type CharacterAppearance = Pick<Character, 'skin' | 'hair' | 'hairstyle' | 'suit'>;
-export const characterSpeeds = { walk: 2, run: 4.4 } as const;
+export const characterSpeeds = { walk: 1.75, run: 4.9 } as const;
 type Contour = [height: number, width: number, depth: number];
 
 // Registration and the station build this same model, so the preview shows the
 // actual character the player will control, including the silhouette from behind.
-export function createCharacterModel(appearance: CharacterAppearance) {
+export function createCharacterModel(appearance: CharacterAppearance, template?: GLTF) {
   const skinColor =
     skinTones.find((item) => item.id === appearance.skin)?.color ?? skinTones[0].color;
   const hairColor =
@@ -166,6 +169,468 @@ export function createCharacterModel(appearance: CharacterAppearance) {
     );
   }
 
+  // Longer hair sits behind the face and neck so the portrait keeps its depth.
+  // The hairline rises at the temples; fine ridges follow the crown's growth
+  // direction instead of treating each lock as a separate round ball.
+  const scalpOutline = new THREE.CatmullRomCurve3(
+    headContours.map(([y, x, z]) => new THREE.Vector3(x, y, z)),
+  ).getPoints(160);
+  function scalpAt(height: number) {
+    for (let i = 1; i < scalpOutline.length; i++) {
+      if (scalpOutline[i].y >= height) {
+        const lower = scalpOutline[i - 1];
+        const upper = scalpOutline[i];
+        return lower.clone().lerp(upper, (height - lower.y) / (upper.y - lower.y));
+      }
+    }
+    return scalpOutline[scalpOutline.length - 1].clone();
+  }
+  let seed = 152;
+  const random = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const scalpScale = new THREE.Vector3(0.739, 0.85, 1.015);
+  const scalpOffset = new THREE.Vector3(0, 1.842 - 2.082 * scalpScale.y, 0.013);
+  const fittedBuzz =
+    template && (appearance.hairstyle === 'mohawk' || appearance.hairstyle === 'shaved');
+  if (appearance.hairstyle !== 'bald' && !fittedBuzz) {
+    const style = appearance.hairstyle;
+    const closeCut = style === 'shaved' || style === 'mohawk';
+    const long = style === 'long' || style === 'bob';
+    // Comb fine strands along the larger locks. A repeatable grain keeps the
+    // part and highlights in the same places when switching preview modes.
+    const width = 1024;
+    const heightPixels = 128;
+    const fibers = new Uint8Array(width * heightPixels * 4);
+    const roots = Array.from({ length: width }, () => random());
+    for (let row = 0; row < heightPixels; row++) {
+      const t = row / heightPixels;
+      for (let x = 0; x < width; x++) {
+        const angle = (x / width) * Math.PI * 2;
+        const curl = style === 'curls' ? 8 * Math.sin(t * 33 + angle * 17) : 0;
+        const sweep = style === 'swept' ? 68 : style === 'bun' ? -21 : 16;
+        const u = x + sweep * Math.sin(t * 2.2) + 4 * Math.sin(t * 7 + angle * 9) + curl;
+        const strand = roots[(Math.floor(u) + width) % width];
+        const grain = closeCut ? random() : strand;
+        const value =
+          146 +
+          grain * 78 +
+          19 * Math.sin((u * Math.PI) / 16) +
+          9 * Math.cos((u * Math.PI) / 5) +
+          random() * 13;
+        const pixel = (row * width + x) * 4;
+        fibers[pixel] = fibers[pixel + 1] = fibers[pixel + 2] = Math.min(255, value);
+        fibers[pixel + 3] = 255;
+      }
+    }
+    const fiberMap = new THREE.DataTexture(fibers, width, heightPixels);
+    fiberMap.wrapS = THREE.RepeatWrapping;
+    fiberMap.magFilter = THREE.LinearFilter;
+    fiberMap.minFilter = THREE.LinearMipmapLinearFilter;
+    fiberMap.generateMipmaps = true;
+    fiberMap.needsUpdate = true;
+    textures.push(fiberMap);
+    const scalpMaterial = material(
+      closeCut ? new THREE.Color(hairColor).lerp(new THREE.Color(skinColor), 0.22) : hairColor,
+      {
+        map: fiberMap,
+        bumpMap: fiberMap,
+        bumpScale: 0.00025,
+        roughness: closeCut ? 0.91 : 0.63,
+        vertexColors: true,
+        side: THREE.DoubleSide,
+      },
+    );
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    const rows = 64;
+    const columns = 192;
+    for (let row = 0; row <= rows; row++) {
+      for (let column = 0; column <= columns; column++) {
+        const angle = (column / columns) * Math.PI * 2;
+        const front = Math.max(0, Math.cos(angle));
+        const side = Math.abs(Math.sin(angle));
+        const t = row / rows;
+        const fringe =
+          style === 'swept'
+            ? 0.012 * Math.sin(angle + 0.6) * front
+            : long
+              ? -0.018 * side * front + 0.006 * Math.exp(-((side / 0.14) ** 2)) * front
+              : 0;
+        const hairline =
+          1.895 +
+          0.108 * THREE.MathUtils.smoothstep(Math.cos(angle), -0.08, 0.8) +
+          0.017 * side * (1 - front) +
+          fringe +
+          0.005 * Math.sin(angle * 3 + 0.7) * front -
+          0.009 * Math.pow(front, 14) +
+          0.0025 * Math.sin(17 * angle) +
+          0.0012 * Math.cos(43 * angle);
+        const scalpT = long ? Math.min(1, t / 0.65) : t;
+        const height = THREE.MathUtils.lerp(2.082, hairline, scalpT);
+        const outline = scalpAt(height);
+        const crown = Math.sin((scalpT * Math.PI) / 2);
+        const strand = Math.sin(angle * 62 + scalpT * (style === 'swept' ? 16 : 3));
+        const clump = Math.sin(angle * 37 + scalpT * 9) * Math.sin(angle * 23 - scalpT * 17);
+        let thickness = closeCut ? 0.001 : 0.004 + 0.003 * (1 - scalpT);
+        // Taper down to the temples and break up the outline around the crown.
+        if (!closeCut) {
+          thickness += (0.002 * clump + 0.002 * Math.sin(angle * 13 + scalpT * 5)) * crown;
+          if (style === 'crop') thickness += 0.018 * (1 - scalpT) * front * crown;
+          thickness *= 1 - 0.5 * THREE.MathUtils.smoothstep(scalpT, 0.7, 1);
+        }
+        if (style === 'swept') thickness += 0.024 * (1 - scalpT) * (0.7 + 0.3 * Math.sin(angle));
+        if (style === 'curls')
+          thickness += 0.012 + clump * 0.005 + Math.sin(angle * 61 + scalpT * 53) * 0.0015;
+        thickness += (closeCut ? 0.00015 : 0.0005) * strand;
+        const drape = long ? Math.max(0, (t - 0.65) / 0.35) : 0;
+        // Fade the side panels away from the face, then let them hang outside
+        // the jaw and collar. No floating tubes or fringe through the forehead.
+        const sideFall = THREE.MathUtils.smoothstep(1 - Math.cos(angle), 0.28, 0.75);
+        // Longer styles cover the ears, so their side layers need enough room
+        // for the ear rim as well as the narrower skull underneath it.
+        if (long) thickness += 0.025 * sideFall * THREE.MathUtils.smoothstep(scalpT, 0.55, 0.95);
+        const length = style === 'long' ? 0.39 : 0.16;
+        const flare = drape * sideFall * (style === 'long' ? 0.032 : 0.012);
+        const x = Math.sin(angle) * (outline.x + thickness * crown + flare);
+        let y = height + thickness * (1 - scalpT) - drape * sideFall * length;
+        const z =
+          Math.cos(angle) * (outline.z + thickness * crown + flare * 0.8) -
+          drape * sideFall * 0.013;
+        y += drape * sideFall * 0.0025 * Math.sin(angle * 31);
+        // Shift the crown off centre, then let the locks settle against the temples.
+        const parting = style === 'swept' ? -0.045 : long ? 0.012 : -0.016;
+        positions.push(x + parting * (1 - scalpT) ** 2, y, z - 0.014 * (1 - scalpT) ** 2);
+        const shade = 0.95 + strand * 0.035 + clump * 0.13 - 0.23 * sideFall * t;
+        colors.push(shade, shade, shade);
+        uvs.push(column / columns, t);
+        if (row < rows && column < columns) {
+          const a = row * (columns + 1) + column;
+          indices.push(a, a + columns + 1, a + 1, a + 1, a + columns + 1, a + columns + 2);
+        }
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    part(geometry, scalpMaterial, 0, 0, 0, hairstyle);
+    if (!closeCut) {
+      // Narrow, alpha-cut ribbons add separate strands over the fitted hair
+      // mass. Their roots follow the same surface, so changing styles cannot
+      // leave a gap between the scalp and the visible hair.
+      const size = 128;
+      const pixels = new Uint8Array(size * size * 4);
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+          const u = x / (size - 1);
+          const v = y / (size - 1);
+          const strands = Math.sin(u * Math.PI * 8 + Math.sin(v * 5) * 0.4);
+          const taper = Math.abs(u - 0.5) < 0.5 * Math.pow(1 - v, 0.35);
+          const alpha = taper && strands > -0.1 ? 255 : 0;
+          const index = (y * size + x) * 4;
+          pixels[index] = pixels[index + 1] = pixels[index + 2] = alpha;
+          pixels[index + 3] = 255;
+        }
+      }
+      const strandTexture = new THREE.DataTexture(pixels, size, size);
+      // Filter distant strands together so thin tips do not flicker as the camera turns.
+      strandTexture.magFilter = THREE.LinearFilter;
+      strandTexture.minFilter = THREE.LinearMipmapLinearFilter;
+      strandTexture.generateMipmaps = true;
+      strandTexture.needsUpdate = true;
+      textures.push(strandTexture);
+      const strands = material(new THREE.Color(hairColor).multiplyScalar(0.94), {
+        roughness: 0.77,
+        vertexColors: true,
+        alphaMap: strandTexture,
+        alphaTest: 0.49,
+        alphaToCoverage: true,
+        side: THREE.DoubleSide,
+      });
+      const ribbonPositions: number[] = [];
+      const ribbonUvs: number[] = [];
+      const ribbonIndices: number[] = [];
+      const segments = 24;
+      // Overlap shorter locks with longer ones so tips separate at the
+      // hairline. Keep a few finer flyaways above the main silhouette.
+      const locks = 168;
+      const strandColors: number[] = [];
+      for (let lock = 0; lock < locks; lock++) {
+        const start = random() * 0.55;
+        const end = 0.83 + random() * 0.17;
+        const offset = random() * Math.PI * 2;
+        const flyaway = lock % 9 === 0;
+        const halfWidth = flyaway ? 0.009 : 0.025 + random() * 0.046;
+        const lift = flyaway ? 0.009 : 0.002 + random() * 0.004;
+        const shade = 0.56 + random() * 0.63;
+        const tip = long ? 0.031 * random() : 0.002 + random() * 0.009;
+        for (let segment = 0; segment <= segments; segment++) {
+          const t = segment / segments;
+          const row = Math.min(rows - 1, THREE.MathUtils.lerp(start, end, t) * rows);
+          const lower = Math.floor(row);
+          const mix = row - lower;
+          for (const edge of [-1, 1]) {
+            const sweep =
+              style === 'swept'
+                ? -0.49 * t
+                : style === 'curls'
+                  ? 0.087 * Math.sin(t * 18 + offset)
+                  : -0.12 * t + Math.sin(t * 4 + offset) * 0.045;
+            const angle = (lock / locks) * Math.PI * 2 + sweep + edge * halfWidth * (1 - t * 0.68);
+            const column = ((((angle / (Math.PI * 2)) * columns) % columns) + columns) % columns;
+            const left = Math.floor(column);
+            const across = column - left;
+            const point = new THREE.Vector3();
+            for (let axis = 0; axis < 3; axis++) {
+              const first = THREE.MathUtils.lerp(
+                positions[(lower * (columns + 1) + left) * 3 + axis],
+                positions[(lower * (columns + 1) + left + 1) * 3 + axis],
+                across,
+              );
+              const second = THREE.MathUtils.lerp(
+                positions[((lower + 1) * (columns + 1) + left) * 3 + axis],
+                positions[((lower + 1) * (columns + 1) + left + 1) * 3 + axis],
+                across,
+              );
+              point.setComponent(axis, THREE.MathUtils.lerp(first, second, mix));
+            }
+            const arch = lift * Math.sin(t * 2.65);
+            point.x += Math.sin(angle) * arch;
+            point.z += Math.cos(angle) * arch;
+            const overhang = long ? THREE.MathUtils.smoothstep(1 - Math.cos(angle), 0.29, 0.78) : 1;
+            point.y += (1 - t) * arch - tip * t ** 4 * overhang;
+            strandColors.push(shade, shade, shade);
+            ribbonPositions.push(...point.toArray());
+            ribbonUvs.push(edge === -1 ? 0 : 1, t);
+          }
+          if (segment < segments) {
+            const a = lock * (segments + 1) * 2 + segment * 2;
+            ribbonIndices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+          }
+        }
+      }
+      const ribbons = new THREE.BufferGeometry();
+      ribbons.setAttribute('position', new THREE.Float32BufferAttribute(ribbonPositions, 3));
+      ribbons.setAttribute('uv', new THREE.Float32BufferAttribute(ribbonUvs, 2));
+      ribbons.setAttribute('color', new THREE.Float32BufferAttribute(strandColors, 3));
+      ribbons.setIndex(ribbonIndices);
+      ribbons.computeVertexNormals();
+      part(ribbons, strands, 0, 0, 0, hairstyle);
+    }
+    if (style === 'bun') {
+      const bun = oval(0, 1.995, -0.117, 0.061, 0.056, 0.052, hair, hairstyle);
+      const positions = bun.geometry.getAttribute('position');
+      for (let i = 0; i < positions.count; i++) {
+        const x = positions.getX(i);
+        const y = positions.getY(i);
+        const z = positions.getZ(i);
+        const ridge = 1 + 0.025 * Math.sin(Math.atan2(y, x) * 32 + z * 6);
+        positions.setXYZ(i, x * ridge, y * ridge, z * ridge);
+      }
+      bun.geometry.computeVertexNormals();
+    }
+  }
+
+  if (appearance.hairstyle === 'mohawk') {
+    // The crest grows from the close-cut scalp instead of resting on a cap.
+    // Follow the skull in the rig's bind pose, from the nape to the forehead.
+    const ridge = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 1.657, -0.07),
+      new THREE.Vector3(0, 1.706, -0.094),
+      new THREE.Vector3(0, 1.759, -0.093),
+      new THREE.Vector3(0, 1.812, -0.064),
+      new THREE.Vector3(0, 1.834, 0.007),
+      new THREE.Vector3(0, 1.825, 0.054),
+      new THREE.Vector3(0, 1.8, 0.088),
+      new THREE.Vector3(0, 1.766, 0.107),
+    ]);
+    const points: number[] = [],
+      shades: number[] = [],
+      indices: number[] = [];
+    const right = new THREE.Vector3(1, 0, 0);
+    // Stagger the roots and narrow the tips. All the locks share one geometry
+    // so the silhouette stays detailed without a draw call per strand.
+    for (let row = 0; row < 68; row++) {
+      for (let column = 0; column < 13; column++) {
+        const t = (row + random()) / 68;
+        const across = (column + random()) / 6.5 - 1;
+        const root = ridge.getPointAt(t);
+        const tangent = ridge.getTangentAt(t);
+        const normal = tangent.clone().cross(right);
+        const width = 0.005 + 0.024 * Math.sin(t * Math.PI * 0.82) + random() * 0.002;
+        const height =
+          (0.009 + 0.057 * THREE.MathUtils.smoothstep(t, 0, 0.86)) *
+          (1 - 0.55 * across ** 2) *
+          (0.78 + random() * 0.35);
+        const lean = 0.26 + random() * 0.42;
+        const twist = (random() - 0.5) * 0.009;
+        const thickness = 0.0036 + random() * 0.0016;
+        const shade = 0.54 + random() * 0.84;
+        const offset = points.length / 3;
+        for (let level = 0; level <= 4; level++) {
+          const u = level / 4;
+          const center = root
+            .clone()
+            .addScaledVector(right, across * width * (1 - 0.46 * u) + twist * u)
+            .addScaledVector(normal, height * u - 0.008 * (1 - u))
+            .addScaledVector(tangent, -height * lean * u * u);
+          const radius = thickness * (1 - u ** 1.7) + 0.00008;
+          for (let side = 0; side < 5; side++) {
+            const angle = (side * 2 * Math.PI) / 5;
+            const point = center
+              .clone()
+              .addScaledVector(right, radius * Math.cos(angle))
+              .addScaledVector(tangent, radius * Math.sin(angle));
+            points.push(...point.toArray());
+            const tone = shade * (0.5 + 0.65 * u);
+            shades.push(tone, tone, tone);
+            if (level === 4) continue;
+            const a = offset + level * 5 + side;
+            const b = offset + level * 5 + ((side + 1) % 5);
+            indices.push(a, a + 5, b, b, a + 5, b + 5);
+          }
+        }
+      }
+    }
+    const crest = new THREE.BufferGeometry();
+    crest.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+    crest.setAttribute('color', new THREE.Float32BufferAttribute(shades, 3));
+    crest.setIndex(indices);
+    crest.computeVertexNormals();
+    // The fallback head uses the original, larger coordinates.
+    if (!template)
+      crest
+        .translate(-scalpOffset.x, -scalpOffset.y, -scalpOffset.z)
+        .scale(1 / scalpScale.x, 1 / scalpScale.y, 1 / scalpScale.z);
+    part(
+      crest,
+      material(hairColor, { vertexColors: true, roughness: 0.64, side: THREE.DoubleSide }),
+      0,
+      0,
+      0,
+      hairstyle,
+    );
+  }
+  if (template) {
+    // Each crew member needs independent bones and playback. SkeletonUtils keeps
+    // the immutable vertex buffers shared, so the station only uploads them once.
+    const rig = clone(template.scene);
+    const skeletons = new Set<THREE.Skeleton>();
+    rig.traverse((child) => {
+      const mesh = child as THREE.SkinnedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+      if (!mesh.isMesh) return;
+      if (mesh.isSkinnedMesh) {
+        skeletons.add(mesh.skeleton);
+        mesh.frustumCulled = false;
+      }
+      mesh.castShadow = mesh.receiveShadow = true;
+      switch (mesh.material.name) {
+        case 'Skin':
+          mesh.material = material(skinColor, {
+            vertexColors: true,
+            roughness: 0.54,
+            bumpMap: pores,
+            bumpScale: 0.00024,
+          });
+          if (fittedBuzz) {
+            // Tint the actual scalp so the skull can't poke through the stubble.
+            // Only this character owns the new colours. Crew share the source mesh.
+            mesh.geometry = mesh.geometry.clone();
+            geometries.add(mesh.geometry);
+            mesh.updateWorldMatrix(true, false);
+            const position = mesh.geometry.getAttribute('position');
+            const colors = mesh.geometry.getAttribute('color');
+            const point = new THREE.Vector3();
+            const tint = new THREE.Color();
+            const hairTint = new THREE.Color(hairColor);
+            const base = new THREE.Color(skinColor);
+            for (let i = 0; i < position.count; i++) {
+              point.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld);
+              const front = THREE.MathUtils.smoothstep(point.z, 0.024, 0.102);
+              const back = THREE.MathUtils.smoothstep(-point.z, 0.015, 0.075);
+              const edge = 1.703 + 0.06 * front - 0.071 * back;
+              const fade = THREE.MathUtils.smoothstep(point.y, edge, edge + 0.057);
+              const density = 0.99 - (0.13 * Math.abs(point.x)) / 0.09;
+              tint
+                .fromBufferAttribute(colors, i)
+                .multiply(base)
+                .lerp(hairTint, fade * density);
+              colors.setXYZ(i, tint.r, tint.g, tint.b);
+            }
+            mesh.material.color.setRGB(1, 1, 1);
+          }
+          break;
+        case 'Fabric':
+          mesh.material = material(suitColor, {
+            vertexColors: true,
+            roughness: 0.73,
+            bumpMap: weave,
+            bumpScale: 0.0006,
+          });
+          break;
+        case 'Shell':
+          mesh.material = panels;
+          break;
+        case 'Brows':
+          mesh.material = hair;
+          break;
+      }
+    });
+    // Fit the existing hairstyles to the new skull in the bind pose, before the
+    // head starts following the neck. Keep the same saved style and colour IDs.
+    if (!fittedBuzz) {
+      hairstyle.scale.copy(scalpScale);
+      hairstyle.position.copy(scalpOffset);
+    }
+    rig.getObjectByName('Head')!.attach(hairstyle);
+    group.add(rig);
+    const mixer = new THREE.AnimationMixer(rig);
+    const action = (name: string) =>
+      mixer.clipAction(THREE.AnimationClip.findByName(template.animations, name)!).play();
+    const idle = action('Idle_Loop');
+    const walk = action('Walk_Loop');
+    const run = action('Sprint_Loop');
+    walk.paused = run.paused = true;
+    let phase = 0;
+    let motion = 0;
+    let sprint = 0;
+    // Both clips start on the left heel. Sample the same fraction of a stride
+    // during a transition, so switching gaits never swaps the supporting foot.
+    function animate(dt: number, speed: number) {
+      const target = THREE.MathUtils.smoothstep(speed, characterSpeeds.walk, characterSpeeds.run);
+      sprint = THREE.MathUtils.damp(sprint, target, 14, dt);
+      motion = THREE.MathUtils.damp(motion, Math.min(1, speed / 0.65), 19, dt);
+      const stride = THREE.MathUtils.lerp(1.46, 3.32, target);
+      phase = (phase + (dt * speed) / stride) % 1;
+      walk.time = phase * walk.getClip().duration;
+      run.time = phase * run.getClip().duration;
+      idle.setEffectiveWeight(1 - motion);
+      walk.setEffectiveWeight(motion * (1 - sprint));
+      run.setEffectiveWeight(motion * sprint);
+      mixer.update(dt);
+    }
+    animate(0, 0);
+    return {
+      group,
+      hairstyle,
+      limbs,
+      animate,
+      dispose() {
+        mixer.stopAllAction();
+        mixer.uncacheRoot(rig);
+        skeletons.forEach((skeleton) => skeleton.dispose());
+        geometries.forEach((geometry) => geometry.dispose());
+        materials.forEach((finish) => finish.dispose());
+        textures.forEach((texture) => texture.dispose());
+      },
+    };
+  }
   // A continuous outline gives the jaw, torso, and limbs their shape without
   // visible balls at every joint. The face is sculpted into this same surface.
   function shaped(
@@ -545,213 +1010,6 @@ export function createCharacterModel(appearance: CharacterAppearance) {
     mouth,
   );
 
-  // Longer hair sits behind the face and neck so the portrait keeps its depth.
-  // The hairline rises at the temples; fine ridges follow the crown's growth
-  // direction instead of treating each lock as a separate round ball.
-  const scalpOutline = new THREE.CatmullRomCurve3(
-    headContours.map(([y, x, z]) => new THREE.Vector3(x, y, z)),
-  ).getPoints(160);
-  function scalpAt(height: number) {
-    for (let i = 1; i < scalpOutline.length; i++) {
-      if (scalpOutline[i].y >= height) {
-        const lower = scalpOutline[i - 1];
-        const upper = scalpOutline[i];
-        return lower.clone().lerp(upper, (height - lower.y) / (upper.y - lower.y));
-      }
-    }
-    return scalpOutline[scalpOutline.length - 1].clone();
-  }
-  if (appearance.hairstyle !== 'bald') {
-    const style = appearance.hairstyle;
-    const closeCut = style === 'shaved' || style === 'mohawk';
-    const long = style === 'long' || style === 'bob';
-    const scalpMaterial = material(
-      closeCut ? new THREE.Color(hairColor).lerp(new THREE.Color(skinColor), 0.22) : hairColor,
-      { roughness: closeCut ? 0.96 : 0.78, vertexColors: true, side: THREE.DoubleSide },
-    );
-    const positions: number[] = [];
-    const colors: number[] = [];
-    const uvs: number[] = [];
-    const indices: number[] = [];
-    const rows = 64;
-    const columns = 192;
-    for (let row = 0; row <= rows; row++) {
-      for (let column = 0; column <= columns; column++) {
-        const angle = (column / columns) * Math.PI * 2;
-        const front = Math.max(0, Math.cos(angle));
-        const side = Math.abs(Math.sin(angle));
-        const t = row / rows;
-        const fringe =
-          style === 'swept'
-            ? 0.012 * Math.sin(angle + 0.6) * front
-            : long
-              ? -0.018 * side * front + 0.006 * Math.exp(-((side / 0.14) ** 2)) * front
-              : 0;
-        const hairline =
-          1.895 +
-          0.108 * THREE.MathUtils.smoothstep(Math.cos(angle), -0.08, 0.8) +
-          0.017 * side * (1 - front) +
-          fringe;
-        const scalpT = long ? Math.min(1, t / 0.65) : t;
-        const height = THREE.MathUtils.lerp(2.082, hairline, scalpT);
-        const outline = scalpAt(height);
-        const crown = Math.sin((scalpT * Math.PI) / 2);
-        const strand = Math.sin(angle * 320 + scalpT * (style === 'swept' ? 16 : 3));
-        const clump = Math.sin(angle * 37 + scalpT * 9) * Math.sin(angle * 23 - scalpT * 17);
-        let thickness = closeCut ? 0.001 : 0.004 + 0.003 * (1 - scalpT);
-        if (style === 'swept') thickness += 0.017 * (1 - scalpT) * (0.7 + 0.3 * Math.sin(angle));
-        if (style === 'curls')
-          thickness += 0.012 + clump * 0.004 + Math.sin(angle * 61 + scalpT * 53) * 0.0015;
-        thickness += (closeCut ? 0.00015 : 0.0005) * strand;
-        const drape = long ? Math.max(0, (t - 0.65) / 0.35) : 0;
-        // Fade the side panels away from the face, then let them hang outside
-        // the jaw and collar. No floating tubes or fringe through the forehead.
-        const sideFall = THREE.MathUtils.smoothstep(1 - Math.cos(angle), 0.28, 0.75);
-        // Longer styles cover the ears, so their side layers need enough room
-        // for the ear rim as well as the narrower skull underneath it.
-        if (long) thickness += 0.025 * sideFall * THREE.MathUtils.smoothstep(scalpT, 0.55, 0.95);
-        const length = style === 'long' ? 0.39 : 0.16;
-        const flare = drape * sideFall * (style === 'long' ? 0.032 : 0.012);
-        const x = Math.sin(angle) * (outline.x + thickness * crown + flare);
-        let y = height + thickness * (1 - scalpT) - drape * sideFall * length;
-        const z =
-          Math.cos(angle) * (outline.z + thickness * crown + flare * 0.8) -
-          drape * sideFall * 0.013;
-        y += drape * sideFall * 0.0025 * Math.sin(angle * 31);
-        positions.push(x, y, z);
-        const shade = 0.88 + strand * 0.035 + clump * 0.035;
-        colors.push(shade, shade, shade);
-        uvs.push(column / columns, t);
-        if (row < rows && column < columns) {
-          const a = row * (columns + 1) + column;
-          indices.push(a, a + columns + 1, a + 1, a + 1, a + columns + 1, a + columns + 2);
-        }
-      }
-    }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    geometry.setIndex(indices);
-    geometry.computeVertexNormals();
-    part(geometry, scalpMaterial, 0, 0, 0, hairstyle);
-    if (!closeCut) {
-      // Narrow, alpha-cut ribbons add separate strands over the fitted hair
-      // mass. Their roots follow the same surface, so changing styles cannot
-      // leave a gap between the scalp and the visible hair.
-      const size = 128;
-      const pixels = new Uint8Array(size * size * 4);
-      for (let y = 0; y < size; y++) {
-        for (let x = 0; x < size; x++) {
-          const u = x / (size - 1);
-          const v = y / (size - 1);
-          const strands = Math.sin(u * Math.PI * 18 + Math.sin(v * 5) * 0.4);
-          const taper = Math.abs(u - 0.5) < 0.5 * Math.pow(1 - v, 0.35);
-          const alpha = taper && strands > -0.1 ? 255 : 0;
-          const index = (y * size + x) * 4;
-          pixels[index] = pixels[index + 1] = pixels[index + 2] = alpha;
-          pixels[index + 3] = 255;
-        }
-      }
-      const strandTexture = new THREE.DataTexture(pixels, size, size);
-      strandTexture.magFilter = strandTexture.minFilter = THREE.LinearFilter;
-      strandTexture.needsUpdate = true;
-      textures.push(strandTexture);
-      const strands = material(new THREE.Color(hairColor).multiplyScalar(1.18), {
-        roughness: 0.8,
-        alphaMap: strandTexture,
-        alphaTest: 0.45,
-        side: THREE.DoubleSide,
-      });
-      const ribbonPositions: number[] = [];
-      const ribbonUvs: number[] = [];
-      const ribbonIndices: number[] = [];
-      const segments = 32;
-      for (let lock = 0; lock < 64; lock++) {
-        for (let segment = 0; segment <= segments; segment++) {
-          const t = segment / segments;
-          const row = Math.min(rows - 1, (0.12 + t * 0.88) * rows);
-          const lower = Math.floor(row);
-          const mix = row - lower;
-          for (const edge of [-1, 1]) {
-            const sweep = style === 'swept' ? t * 0.6 : Math.sin(t * 3 + lock) * 0.035;
-            const angle = (lock / 64) * Math.PI * 2 + sweep + edge * 0.042 * (1 - t * 0.6);
-            const column = ((((angle / (Math.PI * 2)) * columns) % columns) + columns) % columns;
-            const left = Math.floor(column);
-            const across = column - left;
-            const point = new THREE.Vector3();
-            for (let axis = 0; axis < 3; axis++) {
-              const first = THREE.MathUtils.lerp(
-                positions[(lower * (columns + 1) + left) * 3 + axis],
-                positions[(lower * (columns + 1) + left + 1) * 3 + axis],
-                across,
-              );
-              const second = THREE.MathUtils.lerp(
-                positions[((lower + 1) * (columns + 1) + left) * 3 + axis],
-                positions[((lower + 1) * (columns + 1) + left + 1) * 3 + axis],
-                across,
-              );
-              point.setComponent(axis, THREE.MathUtils.lerp(first, second, mix));
-            }
-            point.x += Math.sin(angle) * 0.0015;
-            point.z += Math.cos(angle) * 0.0015;
-            point.y += (1 - t) * 0.0015;
-            ribbonPositions.push(...point.toArray());
-            ribbonUvs.push(edge === -1 ? 0 : 1, t);
-          }
-          if (segment < segments) {
-            const a = lock * (segments + 1) * 2 + segment * 2;
-            ribbonIndices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
-          }
-        }
-      }
-      const ribbons = new THREE.BufferGeometry();
-      ribbons.setAttribute('position', new THREE.Float32BufferAttribute(ribbonPositions, 3));
-      ribbons.setAttribute('uv', new THREE.Float32BufferAttribute(ribbonUvs, 2));
-      ribbons.setIndex(ribbonIndices);
-      ribbons.computeVertexNormals();
-      part(ribbons, strands, 0, 0, 0, hairstyle);
-    }
-    if (style === 'mohawk') {
-      // The crest grows from the close-cut scalp instead of resting on a cap.
-      const points: number[] = [];
-      const uvs: number[] = [];
-      const indices: number[] = [];
-      for (let row = 0; row <= 32; row++) {
-        const z = -0.112 + (row / 32) * 0.224;
-        const base = 1.952 + 0.13 * Math.sqrt(Math.max(0, 1 - (z / 0.118) ** 2));
-        for (let column = 0; column <= 12; column++) {
-          const across = column / 6 - 1;
-          const height = (1 - across ** 2) * (0.045 + 0.017 * Math.sin((row / 32) * Math.PI));
-          points.push(across * 0.025, base + height + Math.sin(row * 1.7) * 0.0015, z);
-          uvs.push(column / 12, row / 32);
-          if (row < 32 && column < 12) {
-            const a = row * 13 + column;
-            indices.push(a, a + 13, a + 1, a + 1, a + 13, a + 14);
-          }
-        }
-      }
-      const crest = new THREE.BufferGeometry();
-      crest.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
-      crest.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-      crest.setIndex(indices);
-      crest.computeVertexNormals();
-      part(crest, hair, 0, 0, 0, hairstyle);
-    }
-    if (style === 'bun') {
-      const bun = oval(0, 1.995, -0.117, 0.061, 0.056, 0.052, hair, hairstyle);
-      const positions = bun.geometry.getAttribute('position');
-      for (let i = 0; i < positions.count; i++) {
-        const x = positions.getX(i);
-        const y = positions.getY(i);
-        const z = positions.getZ(i);
-        const ridge = 1 + 0.025 * Math.sin(Math.atan2(y, x) * 32 + z * 6);
-        positions.setXYZ(i, x * ridge, y * ridge, z * ridge);
-      }
-      bun.geometry.computeVertexNormals();
-    }
-  }
-
   // Bake static details together per material and moving limb. This preserves
   // the station's shoulder/hip pivots without a draw call for every stitch.
   for (const parent of [group, hairstyle, ...limbs]) {
@@ -962,6 +1220,44 @@ export function createCharacterModel(appearance: CharacterAppearance) {
       geometries.forEach((geometry) => geometry.dispose());
       materials.forEach((finish) => finish.dispose());
       textures.forEach((texture) => texture.dispose());
+    },
+  };
+}
+
+let crewAsset: Promise<GLTF | undefined> | undefined;
+
+// Preview and station share one download. Keep the outer transform alive while
+// it loads so the player can move, rotate or leave the scene at any time.
+export function createCrewMember(appearance: CharacterAppearance) {
+  const group = new THREE.Group();
+  let model: ReturnType<typeof createCharacterModel> | undefined;
+  let disposed = false;
+  let elapsed = 0;
+  let currentSpeed = 0;
+  crewAsset ??= new GLTFLoader().loadAsync(crewUrl).catch((error) => {
+    crewAsset = undefined;
+    console.warn('Crew model unavailable. Using the built-in character.', error);
+    return undefined;
+  });
+  const ready = crewAsset.then((template) => {
+    if (disposed) return;
+    model = createCharacterModel(appearance, template);
+    group.add(model.group);
+    model.animate(elapsed, currentSpeed);
+  });
+  return {
+    group,
+    ready,
+    animate(dt: number, speed: number) {
+      if (model) model.animate(dt, speed);
+      else {
+        elapsed += dt;
+        currentSpeed = speed;
+      }
+    },
+    dispose() {
+      disposed = true;
+      model?.dispose();
     },
   };
 }

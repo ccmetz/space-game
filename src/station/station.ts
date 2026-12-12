@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { createShip } from '../ships/ship.ts';
+import { createPlanet } from '../worlds/planets.ts';
 import {
   type Character,
   suitColors,
@@ -6,11 +10,7 @@ import {
   hairColors,
   hairStyles,
 } from '../character/character.ts';
-import {
-  characterSpeeds,
-  createCharacterModel,
-  type CharacterAppearance,
-} from '../character/model.ts';
+import { characterSpeeds, createCrewMember, type CharacterAppearance } from '../character/model.ts';
 import { createRenderer } from '../graphics/renderer.ts';
 import { createStore } from '../state.ts';
 
@@ -48,9 +48,19 @@ export const rooms = [
     code: '04',
   },
 ] as const;
+export const concourse = {
+  name: 'Central concourse',
+  description: 'Observation gallery · Habitat ring',
+};
+export const residential = {
+  name: 'Residential corridor',
+  description: 'Cabin 04 · Concourse access',
+};
+export const galleryRadius = 19;
+export const galleryAngle = Math.PI / 4;
 const innerRadius = 26;
 const outerRadius = 34;
-export const stationSpawn = { x: 0, z: 46 };
+export const stationSpawn = { x: 0, z: 56 };
 
 // Each room uses the same outward-facing coordinates. This keeps its passage,
 // furnishings, walls, and signs aligned wherever it attaches to the ring.
@@ -99,8 +109,21 @@ furnish(0, 0, 53, 8, 9, 2, 'ship'); // Parked ship
 for (const side of [-2, 2])
   for (const outward of [49.5, 54.5]) furnish(2, side, outward, 1.1, 0.8, 0.6, 'seat');
 
+for (const side of [-1, 1]) {
+  furnish(3, side * 8, 27, 4, 1.4, 0.55, 'bench');
+  furnish(3, side * 5, 27, 1.6, 1.4, 0.85, 'planter');
+}
+furnish(3, -6, 45, 5, 1.8, 0.52, 'sofa');
+furnish(3, -6, 48, 3, 1.4, 0.45, 'coffee');
+furnish(3, -9, 45, 1, 1, 0.85, 'planter');
+
+function inGallery(x: number, z: number) {
+  return Math.abs(Math.atan2(x, z)) <= galleryAngle && Math.hypot(x, z) <= outerRadius;
+}
+
 function insideFloor(x: number, z: number) {
   const radius = Math.hypot(x, z);
+  if (radius >= galleryRadius && inGallery(x, z)) return true;
   if (radius >= innerRadius && radius <= outerRadius) return true;
   return rooms.some((room) => {
     const { side, outward } = localPoint(room.angle, x, z);
@@ -111,6 +134,8 @@ function insideFloor(x: number, z: number) {
   });
 }
 export function roomAt(x: number, z: number) {
+  if (inGallery(x, z) && Math.hypot(x, z) >= galleryRadius) return concourse;
+  if (Math.abs(x) <= 3 && z >= 34 && z < 40) return residential;
   return (
     rooms.find((room) => {
       const { side, outward } = localPoint(room.angle, x, z);
@@ -321,7 +346,7 @@ export function createStation(onBoard: () => void = () => {}) {
         graphics?.dispose();
       };
       try {
-        const renderer = createRenderer(canvas);
+        const renderer = createRenderer(canvas, 'station');
         graphics = renderer;
         renderer.scene.background = new THREE.Color('#030912');
         renderer.scene.fog = new THREE.Fog('#0a1725', 45, 150);
@@ -482,6 +507,7 @@ export function createStation(onBoard: () => void = () => {}) {
           textures.push(texture);
           displayMaterial.map = displayMaterial.emissiveMap = texture;
         }
+        const panels: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>[] = [];
         const box = (
           x: number,
           y: number,
@@ -521,7 +547,7 @@ export function createStation(onBoard: () => void = () => {}) {
           const mesh = new THREE.Mesh(geometry, material(color, glow, finish));
           mesh.position.set(x, y, z);
           mesh.rotation.y = angle;
-          renderer.scene.add(mesh);
+          panels.push(mesh);
           if (solid) cameraBlockers.push(mesh);
           return mesh;
         };
@@ -605,6 +631,23 @@ export function createStation(onBoard: () => void = () => {}) {
           roughness: 0.15,
           side: THREE.DoubleSide,
         });
+        // RingGeometry starts on +X, while station angles start on +Z.
+        const gallery = new THREE.Mesh(
+          new THREE.RingGeometry(
+            galleryRadius,
+            innerRadius,
+            48,
+            1,
+            -Math.PI / 2 - galleryAngle,
+            galleryAngle * 2,
+          ),
+          material('#a9b3b5', false, 'deck'),
+        );
+        const vertices = gallery.geometry.getAttribute('position');
+        for (let i = 0; i < vertices.count; i++)
+          gallery.geometry.getAttribute('uv').setXY(i, vertices.getX(i) / 2, vertices.getY(i) / 2);
+        gallery.rotation.x = -Math.PI / 2;
+        renderer.scene.add(gallery);
         const count = 128;
         for (let i = 0; i < count; i++) {
           const angle = ((i + 0.5) / count) * Math.PI * 2;
@@ -614,6 +657,39 @@ export function createStation(onBoard: () => void = () => {}) {
               Math.cos(angle - room.angle) > 0,
           );
           const segment = (Math.PI * 2) / count;
+          if (Math.cos(angle) > Math.cos(galleryAngle)) {
+            // A second tier of service windows looks out over the public deck.
+            const span = 34 * segment + 0.04;
+            if (!doorway) radialBox(angle, 0, 34, 2.4, span, 4.8, 0.26, '#647582', false, true);
+            radialBox(angle, 0, 34, 8.4, span, 7.2, 0.3, '#273846', false, true);
+            radialBox(angle, 0, 32.6, 5.3, span, 0.75, 3.2, '#526877');
+            radialBox(angle, 0, 31, 5.14, span, 0.09, 0.1, '#ffd298', true);
+            radialBox(angle, 0, 32, 7.4, span - 0.16, 3.45, 0.18, '#152a38');
+            for (const y of [6.2, 8.8])
+              radialBox(
+                angle,
+                0,
+                31.88,
+                y,
+                span - 0.3,
+                0.09,
+                0.08,
+                i % 3 ? '#98dbf8' : '#ffbe73',
+                true,
+              );
+            radialBox(angle, 0, 26.5, 12, span, 0.32, 15.3, '#283947', false, true);
+            radialBox(angle, 0, 19, 0.48, 19 * segment + 0.02, 0.96, 0.2, '#455762', false, true);
+            radialBox(angle, 0, 19.12, 1, 19 * segment + 0.02, 0.065, 0.07, '#92e8ff', true);
+            radialBox(angle, 0, 19, 6.4, 19 * segment, 11, 0.08, '#354b5c', false, true).material =
+              glass;
+            if (i % 4 === 0) {
+              radialBox(angle, 0, 19.15, 6, 0.18, 12, 0.35, '#354658');
+              radialBox(angle, 0, 26.5, 11.5, 0.34, 0.65, 15, '#84949b');
+              radialBox(angle, 0, 26.5, 11.15, 0.14, 0.08, 9, '#c8efff', true);
+              radialBox(angle, 0, 20.5, 10.35, 0.33, 0.42, 4.4, '#84949b').rotateX(-Math.PI / 4);
+            }
+            continue;
+          }
           radialBox(angle, 0, 26, 0.55, 26 * segment + 0.08, 1.1, 0.18, '#354b5c', false, true);
           const window = radialBox(
             angle,
@@ -666,7 +742,22 @@ export function createStation(onBoard: () => void = () => {}) {
             radialBox(angle, 0, 30, 0.012, 0.06, 0.02, 8, '#566b7a');
           }
         }
-        ring(26.1, 0.045, 1.1, '#7ec2d4');
+        // Close the ends above the existing promenade openings.
+        for (const side of [-1, 1]) {
+          const a = side * galleryAngle;
+          radialBox(a, 0, 22.5, 6, 0.26, 12, 7, '#485963', false, true);
+          radialBox(a, 0, 30, 8.4, 0.26, 7.2, 8, '#485963', false, true);
+          const direction = worldPoint(a, -side * 0.17, 30);
+          sign(
+            side === 1 ? '03   /   COMMONS' : '01   /   DOCKS',
+            direction.x,
+            5.45,
+            direction.z,
+            a - (side * Math.PI) / 2,
+            '#ffcc8a',
+            5,
+          );
+        }
         rooms.forEach((room) => {
           const a = room.angle;
           radialBox(a, 0, 36.8, -0.15, 6, 0.3, 7.2, '#65737a', false, false, 'deck');
@@ -701,13 +792,22 @@ export function createStation(onBoard: () => void = () => {}) {
             radialBox(a, side * 8, 51, 5.42, 0.12, 0.14, 21, '#87918d', false, false, 'alloy');
             radialBox(a, side * 10.8, 51, 0.18, 0.16, 0.32, 21.8, '#35434c');
           }
-          radialBox(a, 0, 62, 2.9, 22, 5.8, 0.25, '#78868c', false, true);
+          if (a === 0) {
+            for (const y of [0.55, 5.25]) box(0, y, 62, 22, 1.1, 0.25, '#43515b', false, 0, true);
+            box(0, 2.9, 62, 22, 3.6, 0.1, '#354b5c', false, 0, true).material = glass;
+            for (let x = -10; x <= 10; x += 2.5) box(x, 2.9, 61.9, 0.12, 3.7, 0.22, '#293741');
+          } else radialBox(a, 0, 62, 2.9, 22, 5.8, 0.25, '#78868c', false, true);
           radialBox(a, 0, 40, 5.1, 6, 1.4, 0.25, '#78868c', false, true);
           radialBox(a, 0, 35, 4.25, 6, 0.12, 0.15, room.color, true);
           for (const outward of [44, 51, 58])
             radialBox(a, 0, outward, 5.6, 12, 0.08, 0.3, '#c3e3ec', true);
           const lightPosition = worldPoint(a, 0, 51);
-          const roomLight = new THREE.PointLight('#e5eeeb', 18, 18, 2);
+          const roomLight = new THREE.PointLight(
+            a === 0 ? '#ffd5a4' : '#e5eeeb',
+            a === 0 ? 52 : 32,
+            18,
+            2,
+          );
           roomLight.position.set(lightPosition.x, 4.8, lightPosition.z);
           renderer.scene.add(roomLight);
           const entrance = worldPoint(a, 0, 34.3);
@@ -731,9 +831,148 @@ export function createStation(onBoard: () => void = () => {}) {
             9,
           );
           const exit = worldPoint(a, 0, 40.2);
-          sign('← ORBITAL PROMENADE →', exit.x, 4.8, exit.z, a, '#a9e8f3', 5.5);
+          sign(
+            a === 0 ? 'CENTRAL CONCOURSE   ↑' : '← ORBITAL PROMENADE →',
+            exit.x,
+            4.8,
+            exit.z,
+            a,
+            '#a9e8f3',
+            5.5,
+          );
+        });
+        const steel = '#34414b';
+        const ivory = '#d9cdb9';
+        const amber = '#ffbb71';
+        const ice = '#96e3ff';
+        const rounded = (
+          x: number,
+          y: number,
+          z: number,
+          w: number,
+          h: number,
+          d: number,
+          color: string,
+          radius: number,
+          finish: Finish = 'alloy',
+        ) => {
+          const mesh = new THREE.Mesh(
+            new RoundedBoxGeometry(w, h, d, 2, radius),
+            material(color, false, finish),
+          );
+          mesh.position.set(x, y, z);
+          mesh.castShadow = mesh.receiveShadow = true;
+          renderer.scene.add(mesh);
+          return mesh;
+        };
+        // Warm acoustic slats frame a recessed seating area opposite the bunk.
+        for (const side of [-1, 1]) {
+          box(side * 7, 2.8, 40.2, 7.65, 5.4, 0.26, steel);
+          for (let i = 0; i < 28; i++)
+            box(
+              side * (3.45 + i * 0.26),
+              2.85,
+              40.4,
+              0.15,
+              5.25,
+              0.18,
+              '#ab7750',
+              false,
+              0,
+              false,
+              'alloy',
+            );
+          box(side * 7, 0.28, 40.53, 7.65, 0.055, 0.06, amber, true);
+          for (const z of [43, 48, 53, 58]) {
+            rounded(side * 10.72, 2.9, z, 0.26, 4.6, 4.8, ivory, 0.1);
+            box(side * 10.56, 1.12, z, 0.05, 0.09, 4.75, steel);
+            box(side * 10.55, 4.86, z, 0.06, 0.055, 3.8, amber, true);
+          }
+          box(side * 6, 5.18, 51, 7.5, 0.65, 20, steel);
+          for (let i = 0; i < 15; i++) box(side * 6, 4.8, 41.7 + i * 1.32, 7.3, 0.14, 1.22, ivory);
+          box(side * 2.33, 4.78, 51, 0.085, 0.12, 19.7, amber, true);
+          // Flush utility cabinets and twin conduits run between pressure frames.
+          for (let bay = 0; bay < 3; bay++) {
+            const z = 35 + bay * 2;
+            rounded(side * 2.92, 2.05, z, 0.22, 2.85, 1.84, '#89989e', 0.1);
+            box(side * 2.79, 2.06, z, 0.05, 0.19, 1.76, steel);
+            box(side * 2.75, 2.06, z, 0.04, 0.065, 0.52, ice, true);
+            for (let i = 0; i < 6; i++)
+              box(side * 2.79, 0.94 + i * 0.085, z, 0.045, 0.045, 1.42, steel);
+          }
+          for (const x of [1.86, 2.16]) {
+            const pipe = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.105, 0.105, 6, 16),
+              material('#b18a60', false, 'alloy'),
+            );
+            pipe.rotation.x = Math.PI / 2;
+            pipe.position.set(side * x, 4.05, 37);
+            renderer.scene.add(pipe);
+          }
+          box(side * 2.69, 0.26, 37, 0.09, 0.08, 6, ice, true);
+          box(side * 1.55, 0.013, 37, 0.085, 0.02, 6, amber, true);
+        }
+        for (const z of [34, 36, 38, 40]) {
+          for (const side of [-1, 1]) {
+            box(side * 2.74, 1.73, z, 0.26, 3.46, 0.3, steel, false, 0, true);
+            box(side * 2.37, 3.59, z, 0.32, 1.39, 0.32, steel).rotation.z = (side * Math.PI) / 4;
+            box(side * 2.58, 2.18, z, 0.06, 1.6, 0.18, '#ccf5ff', true);
+          }
+          box(0, 4.12, z, 4.3, 0.38, 0.38, steel, false, 0, true);
+          box(0, 3.91, z, 3.3, 0.045, 0.18, '#ccf5ff', true);
+        }
+        for (let i = 0; i < 15; i++)
+          box(0, 0.009, 34.2 + i * 0.4, 2.8, 0.014, 0.365, steel, false, 0, false, 'alloy');
+        box(-6, 0.017, 46.5, 6.5, 0.03, 5.8, '#935632', false, 0, false, 'fabric');
+        for (const x of [-9, -3]) box(x, 0.035, 46.5, 0.06, 0.01, 5.7, ivory);
+        rounded(-6, 2.68, 40.64, 5.3, 2.6, 0.21, steel, 0.1);
+        box(-6, 2.68, 40.76, 5.06, 2.36, 0.04, ice, false, 0, false, 'display');
+        sign('04    /    RESIDENTIAL', 6.8, 2.8, 40.6, 0, '#ffce91', 5);
+        // A single shadow-casting fixture covers the cabin. Smaller lamps only add local light.
+        const pendant = new THREE.SpotLight('#ffdfba', 185, 18, 1.15, 0.65);
+        pendant.position.set(-5, 4.6, 47);
+        pendant.target.position.set(-4, 0, 47);
+        pendant.castShadow = true;
+        pendant.shadow.mapSize.set(1024, 1024);
+        pendant.shadow.normalBias = 0.025;
+        renderer.scene.add(pendant, pendant.target);
+        const lamp = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.65, 0.85, 0.24, 48),
+          material(amber, true),
+        );
+        lamp.position.copy(pendant.position);
+        renderer.scene.add(lamp);
+        const passageLight = new THREE.PointLight('#a2deff', 22, 7);
+        passageLight.position.set(0, 3.6, 37);
+        const skylight = new THREE.PointLight('#bce6ff', 160, 21);
+        skylight.position.set(0, 7, 24);
+        renderer.scene.add(passageLight, skylight);
+        // Fade out the edges of contact shadows so furniture still feels grounded
+        // outside the pendant's shadow map. The shuttle uses the same falloff for its engines.
+        const pixels = new Uint8Array(64 * 64 * 4).fill(255);
+        for (let i = 0; i < 64 * 64; i++) {
+          const distance = Math.hypot((i % 64) - 31.5, Math.floor(i / 64) - 31.5) / 32;
+          pixels[i * 4 + 3] = Math.round(255 * Math.max(0, 1 - distance * distance) ** 2);
+        }
+        const falloff = new THREE.DataTexture(pixels, 64, 64);
+        falloff.magFilter = THREE.LinearFilter;
+        falloff.needsUpdate = true;
+        textures.push(falloff);
+        const contact = new THREE.MeshBasicMaterial({
+          map: falloff,
+          color: '#080f14',
+          opacity: 0.78,
+          transparent: true,
+          depthWrite: false,
         });
         furniture.forEach((item) => {
+          const shade = new THREE.Mesh(
+            new THREE.PlaneGeometry(item.width * 1.85 + 0.6, item.depth * 1.85 + 0.6),
+            contact,
+          );
+          shade.rotation.set(-Math.PI / 2, item.angle, 0, 'YXZ');
+          shade.position.set(item.x, 0.045, item.z);
+          renderer.scene.add(shade);
           const a = item.angle;
           const center = localPoint(a, item.x, item.z);
           const prop = (
@@ -760,7 +999,67 @@ export function createStation(onBoard: () => void = () => {}) {
               false,
               finish,
             );
-          if (item.kind === 'ship') {
+          if (item.kind === 'bench' || item.kind === 'sofa') {
+            const sofa = item.kind === 'sofa';
+            const upholstery = sofa ? '#b5653d' : '#3a6169';
+            const { x, z, width, depth } = item;
+            box(x, 0.19, z, width - 0.4, 0.38, depth - 0.4, steel, false, 0, true);
+            rounded(x, 0.46, z, width, 0.22, depth, ivory, 0.11);
+            for (const side of [-1, 1]) {
+              rounded(
+                x + (side * width) / 4,
+                0.67,
+                z,
+                width / 2 - 0.05,
+                0.24,
+                depth - 0.14,
+                upholstery,
+                0.11,
+                'fabric',
+              );
+              if (sofa)
+                rounded(
+                  x + (side * width) / 4,
+                  1.04,
+                  z - 0.67,
+                  width / 2 - 0.06,
+                  0.99,
+                  0.39,
+                  upholstery,
+                  0.19,
+                  'fabric',
+                ).rotation.x = -0.14;
+            }
+            prop(0, depth / 2 - 0.18, 0.25, width - 0.5, 0.04, 0.06, amber, true);
+          } else if (item.kind === 'coffee') {
+            prop(0, 0, 0.26, 2.45, 0.5, 0.88, steel);
+            rounded(item.x, 0.55, item.z, 3, 0.12, 1.4, '#c6a480', 0.06);
+            prop(-0.6, 0, 0.64, 0.75, 0.06, 0.49, steel).rotation.y = 0.24;
+            const cup = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.095, 0.08, 0.2, 24),
+              material(ivory, false),
+            );
+            cup.position.set(-5.25, 0.71, 48);
+            renderer.scene.add(cup);
+          } else if (item.kind === 'planter') {
+            const { x, z, width, depth } = item;
+            rounded(x, 0.45, z, width, 0.9, depth, ivory, 0.13);
+            prop(0, 0, 0.9, width - 0.16, 0.035, depth - 0.16, '#2b241e');
+            // Fan the leaves out from one root, with the tallest growth in the middle.
+            for (let i = 0; i < 23; i++) {
+              const angle = i * 2.4;
+              const spread = i / 23;
+              const leaf = new THREE.Mesh(
+                new THREE.SphereGeometry(1, 9, 8),
+                material(i % 2 ? '#508465' : '#81994a', false, 'fabric'),
+              );
+              leaf.scale.set(0.13, 0.8 - spread * 0.32, 0.035);
+              leaf.rotation.set(0, angle, spread * 1.15, 'YXZ');
+              leaf.position.set(x, 0.86, z);
+              leaf.translateY(leaf.scale.y);
+              renderer.scene.add(leaf);
+            }
+          } else if (item.kind === 'ship') {
             // A parked shuttle sits inside its collision footprint, leaving a path around it.
             box(item.x, 1.4, item.z, 3, 2, 8, '#aebdc8', false, a, true);
             prop(0, 0, 1.2, 7.8, 0.35, 4, '#607e98');
@@ -778,16 +1077,26 @@ export function createStation(onBoard: () => void = () => {}) {
               item.width,
               item.height,
               item.depth,
-              item.kind === 'bed' ? '#7c779b' : '#496071',
+              item.kind === 'bed' ? '#443e39' : '#496071',
               false,
               a,
               true,
               item.kind === 'bed' || item.kind === 'seat' ? 'fabric' : 'alloy',
             );
+            if (item.kind === 'desk') {
+              prop(0, 0.72, 1.85, 0.14, 1.5, 0.14, steel);
+              prop(0, 0.63, 2.14, 2.85, 1.45, 0.15, steel);
+              prop(0, 0.54, 2.14, 2.72, 1.32, 0.04, ice, false, 'display');
+              for (const side of [-1, 1])
+                prop(side * 2.15, -0.91, 0.54, 0.035, 0.91, 0.035, amber, true);
+            }
             if (item.kind === 'bed') {
-              prop(0, 0, 0.8, 2.8, 0.3, 4.8, '#bab6c9', false, 'fabric');
-              prop(0, -0.6, 0.97, 2.85, 0.06, 3.3, '#6c8791', false, 'fabric');
-              prop(0, 1.5, 1, 2.3, 0.2, 1, '#d9d7de', false, 'fabric');
+              rounded(item.x, 0.8, item.z, 2.88, 0.36, 4.85, ivory, 0.16, 'fabric');
+              rounded(item.x, 1.15, item.z + 2.35, 3, 2.25, 0.32, steel, 0.15);
+              prop(0, 2.16, 2, 2.65, 0.055, 0.08, amber, true);
+              rounded(6, 1, 52.3, 2.91, 0.19, 3.4, '#4d747a', 0.09, 'fabric');
+              for (const x of [5.35, 6.65])
+                rounded(x, 1.09, 54.55, 1.23, 0.32, 0.88, ivory, 0.16, 'fabric');
             }
             if (['desk', 'console', 'navigation'].includes(item.kind)) {
               prop(0, 0, item.height + 0.05, item.width * 0.9, 0.1, item.depth * 0.85, '#263741');
@@ -864,33 +1173,99 @@ export function createStation(onBoard: () => void = () => {}) {
             new THREE.PointsMaterial({ color: '#c6e1ff', size: 0.35, fog: false }),
           ),
         );
-        const planet = new THREE.Mesh(
-          new THREE.SphereGeometry(18, 40, 24),
-          new THREE.MeshStandardMaterial({ color: '#467d9a', roughness: 0.85, fog: false }),
-        );
-        planet.position.set(-65, 28, -85);
-        renderer.scene.add(planet);
-        const core = new THREE.Mesh(
-          new THREE.CylinderGeometry(5, 5, 20, 32),
-          material('#1e3d52', false),
-        );
-        core.position.y = -6;
-        renderer.scene.add(core);
-        for (const y of [-10, -2, 3]) ring(5.2, 0.1, y, '#67c3de');
-
+        const planet = createPlanet(new THREE.Vector3(-43, 44, -110), 54, '#175598', '#53b9c6', 0);
+        renderer.scene.add(planet.object);
+        const shuttle = createShip((color, size, opacity = 1) => {
+          const sprite = new THREE.Sprite(
+            new THREE.SpriteMaterial({
+              color,
+              map: falloff,
+              opacity,
+              transparent: true,
+              depthWrite: false,
+              blending: THREE.AdditiveBlending,
+            }),
+          );
+          sprite.scale.setScalar(size);
+          return sprite;
+        });
+        shuttle.setSelection({ shipId: 'atlas', paintId: 'ivory' });
+        shuttle.object.scale.setScalar(0.36);
+        shuttle.object.position.set(0, 4.2, 12);
+        shuttle.object.rotation.y = -Math.PI / 2;
+        const transit = new THREE.Group();
+        transit.rotation.y = -1.15;
+        transit.add(shuttle.object);
+        renderer.scene.add(transit);
+        // The spindle sits in the vacuum between the observation decks.
+        const spindle = new THREE.Group();
+        renderer.scene.add(spindle);
+        for (const y of [-13, -7, -1, 5, 11]) {
+          const collar = new THREE.Mesh(
+            new THREE.CylinderGeometry(4.8, 3.4, 5.9, 48),
+            material('#496074', false, 'alloy'),
+          );
+          collar.position.y = y;
+          spindle.add(collar);
+          ring(4.73, 0.07, y + 2.7, ice);
+          for (let i = 0; i < 16; i++) {
+            const p = worldPoint((i * Math.PI) / 8, 0, 4.48);
+            const fin = new THREE.Mesh(
+              new THREE.BoxGeometry(0.38, 4.8, 0.76),
+              material('#a2acaa', false, 'alloy'),
+            );
+            fin.position.set(p.x, y, p.z);
+            fin.rotation.y = (i * Math.PI) / 8;
+            spindle.add(fin);
+          }
+        }
+        // Build each static section once. Grouping by finish and sector keeps the
+        // hundreds of panel details cheap to draw and lets offscreen sections drop out.
+        const blockers = new Set(cameraBlockers);
+        cameraBlockers.length = 0;
+        const batches = new Map<string, typeof panels>();
+        for (const panel of panels) {
+          const { x, z } = panel.position;
+          const sector = Math.floor((Math.atan2(x, z) * 4) / Math.PI);
+          const key = [
+            panel.material.uuid,
+            sector,
+            Math.hypot(x, z) > 39,
+            blockers.has(panel),
+          ].join('/');
+          const batch = batches.get(key) ?? [];
+          panel.updateMatrix();
+          panel.geometry.applyMatrix4(panel.matrix);
+          batch.push(panel);
+          batches.set(key, batch);
+        }
+        for (const batch of batches.values()) {
+          const geometry = mergeGeometries(batch.map((panel) => panel.geometry));
+          const mesh = new THREE.Mesh(geometry, batch[0].material);
+          mesh.receiveShadow = true;
+          mesh.castShadow = blockers.has(batch[0]);
+          if (mesh.castShadow) cameraBlockers.push(mesh);
+          renderer.scene.add(mesh);
+          batch.forEach((panel) => panel.geometry.dispose());
+        }
+        panels.length = 0;
+        batches.clear();
+        blockers.clear();
         const person = (x: number, z: number, appearance: CharacterAppearance) => {
-          const model = createCharacterModel(appearance);
+          const model = createCrewMember(appearance);
           const shadow = new THREE.Mesh(
-            new THREE.CircleGeometry(0.48, 24),
+            new THREE.PlaneGeometry(1.55, 1.55),
             new THREE.MeshBasicMaterial({
+              map: falloff,
               color: '#07111c',
               transparent: true,
-              opacity: 0.35,
+              opacity: 0.7,
               depthWrite: false,
             }),
           );
           shadow.rotation.x = -Math.PI / 2;
           shadow.position.y = 0.018;
+
           model.group.add(shadow);
           // Characters own their fabric/skin textures as well as their meshes.
           // Remove them before the scene cleanup so each resource is freed once.
@@ -937,7 +1312,7 @@ export function createStation(onBoard: () => void = () => {}) {
           else store.update({ dialogue: nearest.dialogue });
         };
         let yaw = Math.PI;
-        let pitch = 0.2;
+        let pitch = 0.035;
         turn = (x, y) => {
           if (store.getSnapshot().paused) return;
           yaw -= x * 0.006;
@@ -1029,6 +1404,7 @@ export function createStation(onBoard: () => void = () => {}) {
           options,
         );
         renderer.scene.updateMatrixWorld(true);
+        let pace = 0;
         let previous = 0;
         let publishElapsed = 0;
         const lookAt = new THREE.Vector3();
@@ -1051,11 +1427,14 @@ export function createStation(onBoard: () => void = () => {}) {
             const length = Math.hypot(forward, side) || 1;
             const x = (Math.sin(yaw) * forward - Math.cos(yaw) * side) / length;
             const z = (Math.cos(yaw) * forward + Math.sin(yaw) * side) / length;
-            const distance =
-              dt *
-              (keys.has('ShiftLeft') || keys.has('ShiftRight')
+            // Ease up to speed on the first few steps. Release stops movement
+            // immediately so the player can still line up with a nearby terminal.
+            const targetPace =
+              keys.has('ShiftLeft') || keys.has('ShiftRight')
                 ? characterSpeeds.run
-                : characterSpeeds.walk);
+                : characterSpeeds.walk;
+            pace = forward || side ? THREE.MathUtils.damp(pace, targetPace, 11, dt) : 0;
+            const distance = dt * pace;
             const position = player.group.position;
             const previousX = position.x;
             const previousZ = position.z;
@@ -1081,6 +1460,10 @@ export function createStation(onBoard: () => void = () => {}) {
                 ) * Math.min(1, dt * 12);
             }
             const traveled = Math.hypot(position.x - previousX, position.z - previousZ);
+            transit.rotation.y += dt * 0.18;
+            shuttle.update(dt, time, 0.55, false);
+            spindle.rotation.y += dt * 0.065;
+            planet.update(dt);
             player.animate(dt, dt > 0 ? traveled / dt : 0);
             models.forEach((model) => model.animate(dt, 0));
           }
@@ -1102,19 +1485,19 @@ export function createStation(onBoard: () => void = () => {}) {
               heading: yaw,
             });
           }
-          lookAt.set(position.x, 1.5, position.z);
+          lookAt.set(position.x, 1.36, position.z);
           desiredCamera.set(
-            position.x - Math.sin(yaw) * Math.cos(pitch) * 4.8,
-            1.5 + Math.sin(pitch) * 4.8,
-            position.z - Math.cos(yaw) * Math.cos(pitch) * 4.8,
+            position.x - Math.sin(yaw) * Math.cos(pitch) * 4.15,
+            1.36 + Math.sin(pitch) * 4.15,
+            position.z - Math.cos(yaw) * Math.cos(pitch) * 4.15,
           );
           // Pull the camera in before it reaches a wall, ceiling, or furnishing.
           // The extra clearance keeps the near plane from peeking outside the station.
           cameraDirection.subVectors(desiredCamera, lookAt).normalize();
           ray.set(lookAt, cameraDirection);
-          ray.far = 5.1;
+          ray.far = 4.45;
           const hit = ray.intersectObjects(cameraBlockers, false)[0];
-          if (hit && hit.distance < 5.1)
+          if (hit && hit.distance < ray.far)
             desiredCamera
               .copy(lookAt)
               .addScaledVector(cameraDirection, Math.max(0.25, hit.distance - 0.3));
