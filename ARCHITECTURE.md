@@ -94,11 +94,13 @@ reset when the runtime restarts or the page reloads.
 `App.tsx` shows character registration first, prefilled with the last saved character.
 Confirming registration mounts `Station`, which owns its canvas and starts the player in their quarters.
 The station has an enclosed circular promenade with four radial passages leading to furnished rooms.
+Room dimensions drive the walls, walkable floor, and map. The docking bay uses the flight models
+with engines off. A01 shows the last confirmed ship and paint when the station opens.
 The residential corridor opens into a double-height central concourse on the inner edge of the ring.
 The station batches static panels by sector, material, and camera collision. It uses a dedicated lighting
 profile and reuses the flight planet and ship models for the view through the observation windows.
 Its floor footprint and furniture bounds control collision; crew and objects offer nearby interactions.
-A bunk, welcome terminal, navigation table, dispenser, and shuttle boarding point are usable.
+A bunk, welcome terminal, navigation table, dispenser, and A01 boarding terminal are usable.
 Station movement starts relative to the camera. Auto-follow keeps the movement direction steady as
 the camera turns behind the player. Mouse look uses pointer lock and pauses on capture loss.
 Dragging and arrow-key look remain available without capture. The station pause menu saves camera

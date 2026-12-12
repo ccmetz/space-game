@@ -54,10 +54,10 @@ const initialSession: Session = {
 
 export function createGame() {
   const location = createStore<{ scene: 'station' | 'flight' }>({ scene: 'station' });
-  const station = createStation(() => location.update({ scene: 'flight' }));
   const session = createStore(initialSession);
   const telemetry = createStore(initialTelemetry);
   const selection = createShipSelection();
+  const station = createStation(() => location.update({ scene: 'flight' }), selection.getConfirmed);
   const character = createCharacter();
   let runtime: GameRuntime | null = null;
   let stop: (() => void) | null = null;

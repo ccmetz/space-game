@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Glow } from '../graphics/glow.ts';
 import { paints, type ShipSelection } from './catalog.ts';
 
-export function createShip(glow: Glow) {
+export function createShip(glow?: Glow) {
   const ship = new THREE.Group();
   const model = new THREE.Group();
   ship.add(model);
@@ -61,8 +61,13 @@ export function createShip(glow: Glow) {
   const engineMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.2, 0.45, 2.4) });
   function addEngine(x: number, y: number, z: number, parent = assembly, radius = 0.62) {
     cylinder(radius, radius * 1.1, 3.8, hull, x, y, z, parent);
+    cylinder(radius * 0.98, radius * 0.98, 0.19, darkHull, x, y, z - 1.9, parent);
+    cylinder(radius * 0.67, radius * 0.67, 0.2, glass, x, y, z - 1.94, parent);
+    cylinder(radius * 0.32, radius * 0.32, 0.28, hull, x, y, z - 1.96, parent);
     cylinder(radius * 0.77, radius * 0.77, 0.3, darkHull, x, y, z + 2, parent);
     cylinder(radius * 0.61, radius * 0.61, 0.12, engineMaterial, x, y, z + 2.2, parent);
+    // Parked ships have cold engines and no exhaust effects.
+    if (!glow) return;
     const engineGlow = glow('#ae96ff', 3, 0.8);
     engineGlow.position.set(x, y, z + 2.3);
     parent.add(engineGlow);
@@ -83,7 +88,9 @@ export function createShip(glow: Glow) {
     flames.push(flame);
   }
 
-  cylinder(0.17, 1, 11, hull, 0, 0, -2);
+  // The ship faces negative Z, so the narrow end of each nose is the bottom
+  // of the cylinder once it has been turned onto its side.
+  cylinder(1, 0.17, 11, hull, 0, 0, -2);
   box(1.8, 1.25, 4, hull, 0, 0, 2.3);
   const cockpit = box(1.18, 0.7, 2.8, glass, 0, 0.8, -0.1);
   cockpit.rotation.x = -0.13;
@@ -121,7 +128,7 @@ export function createShip(glow: Glow) {
   deltaWing.rotation.x = -Math.PI / 2;
   deltaWing.position.y = -0.5;
   assembly.add(deltaWing);
-  cylinder(0.12, 0.85, 9, hull, 0, 0, -1.8);
+  cylinder(0.85, 0.12, 9, hull, 0, 0, -1.8);
   box(1.1, 0.65, 2.8, glass, 0, 0.65, -1.2).rotation.x = -0.18;
   box(0.2, 2, 2.3, red, 0, 1.25, 2.5).rotation.x = -0.25;
   for (const side of [-1, 1]) {
@@ -134,10 +141,14 @@ export function createShip(glow: Glow) {
   assembly = new THREE.Group();
   model.add(assembly);
   box(3.6, 1.8, 7, hull, 0, 0, 0);
-  cylinder(0.6, 1.8, 4, hull, 0, 0, -4.5);
+  cylinder(1.8, 0.6, 4, hull, 0, 0, -4.5);
   box(2.1, 0.65, 2.7, glass, 0, 1.2, -2.1).rotation.x = -0.15;
   box(1.8, 0.3, 3, darkHull, 0, 1.1, 1.5);
   box(0.45, 0.1, 4.5, red, 0, 0.98, -1.5);
+  for (const side of [-1, 1]) {
+    box(0.12, 0.36, 5.4, red, side * 1.8, 0.23, 0);
+    for (let i = 0; i < 6; i++) box(0.1, 0.51, 0.17, darkHull, side * 1.82, -0.39, 0.8 + i * 0.33);
+  }
   for (const side of [-1, 1]) {
     box(3.2, 0.5, 2.7, darkHull, side * 2.8, 0, 1.6);
     box(1.8, 2, 4.7, hull, side * 4.1, 0, 0.7);
@@ -165,7 +176,7 @@ export function createShip(glow: Glow) {
       });
       hull.color.set(paint.hull);
       red.color.set(paint.accent);
-      engineMaterial.color.set(paint.engine).multiplyScalar(2.2);
+      engineMaterial.color.set(paint.engine).multiplyScalar(glow ? 2.2 : 0.06);
       engineGlows.forEach((engine) => engine.material.color.set(paint.engine));
       flames.forEach((flame) => flame.material.color.set(paint.engine));
     },

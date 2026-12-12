@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  berths,
   canStand,
   concourse,
   residential,
@@ -278,10 +279,16 @@ describe('station exploration', () => {
       ]),
     );
     for (const door of ['0,36', '0,-36', '36,0', '-36,0']) expect(visited.has(door)).toBe(true);
+    expect(berths.length).toBeGreaterThanOrEqual(5);
+    for (const berth of berths) {
+      // From the west passage the ship noses face east, toward the promenade.
+      expect(canStand(-berth.outward, berth.side)).toBe(false);
+      expect(visited.has(`${6 - berth.outward},${berth.side}`)).toBe(true);
+    }
     // The extra crew must leave the routes open and remain approachable for a chat.
-    for (const npc of crew) {
-      expect(canStand(npc.x, npc.z)).toBe(true);
-      expect(queue.some(([x, z]) => interactionAt(x, z)?.id === npc.id)).toBe(true);
+    for (const item of stationInteractions) {
+      expect(canStand(item.x, item.z)).toBe(true);
+      expect(queue.some(([x, z]) => interactionAt(x, z)?.id === item.id)).toBe(true);
     }
   });
 
@@ -290,11 +297,14 @@ describe('station exploration', () => {
       [0, 0],
       [0, 18.8],
       [5, 27],
-      [-6, 45],
+      [-3.55, 45.2],
       [20, 35],
       [11, 50],
-      [0, 62],
-      [6, 53],
+      [0, 54.5],
+      [0, -51.5],
+      [54.5, 0],
+      [-74.5, 0],
+      [4.2, 46],
       [-53, 0],
     ]) {
       expect(canStand(x, z)).toBe(false);
@@ -315,6 +325,43 @@ describe('station exploration', () => {
     }
     expect(interactionAt(-50, 5.8)?.board).toBe(true);
     expect(interactionAt(0, 30)?.board).not.toBe(true);
+  });
+
+  it('parks the fleet and boards the confirmed ship even with a different preview', () => {
+    vi.stubGlobal('window', new EventTarget());
+    vi.stubGlobal(
+      'document',
+      Object.assign(new EventTarget(), { createElement: () => ({ getContext: () => null }) }),
+    );
+    const game = createGame();
+    game.selection.chooseShip('arrow');
+    game.selection.choosePaint('crimson');
+    game.selection.confirm();
+    game.selection.chooseShip('atlas');
+    const cleanup = game.station.start(
+      new EventTarget() as HTMLCanvasElement,
+      game.character.getSnapshot(),
+    );
+    try {
+      expect(game.station.getSnapshot().error).toBe('');
+      const scene: THREE.Scene = vi.mocked(createRenderer).mock.results[0].value.scene;
+      for (const berth of berths) expect(scene.getObjectByName(berth.id)).toBeDefined();
+      const player = scene.children.find(
+        (child) =>
+          child.type === 'Group' &&
+          child.position.x === stationSpawn.x &&
+          child.position.z === stationSpawn.z,
+      );
+      const terminal = stationInteractions.find((item) => item.board)!;
+      player!.position.set(terminal.x, 0, terminal.z);
+      runtime.frame(1000);
+      expect(game.station.getSnapshot().nearby).toBe('Board Arrow · A01');
+      game.station.interact();
+      expect(game.location.getSnapshot().scene).toBe('flight');
+      expect(game.selection.getConfirmed()).toEqual({ shipId: 'arrow', paintId: 'crimson' });
+    } finally {
+      cleanup();
+    }
   });
 
   it('enters the station before flight and prevents boarding from the cabin', () => {

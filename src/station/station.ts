@@ -9,6 +9,7 @@ import {
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { shipTypes, paints, type ShipSelection } from '../ships/catalog.ts';
 import { createShip } from '../ships/ship.ts';
 import { createPlanet } from '../worlds/planets.ts';
 import {
@@ -31,8 +32,11 @@ export const rooms = [
     name: 'Docking bay',
     angle: -Math.PI / 2,
     color: '#edba77',
-    description: 'Flight deck · Ships ready for departure',
+    description: 'Flight deck · Your ship is at A01',
     code: '01',
+    width: 44,
+    depth: 34,
+    height: 12,
   },
   {
     name: 'Control room',
@@ -40,6 +44,9 @@ export const rooms = [
     color: '#77d7ec',
     description: 'Navigation · Station operations',
     code: '02',
+    width: 14,
+    depth: 11,
+    height: 4.8,
   },
   {
     name: 'Commons',
@@ -47,6 +54,9 @@ export const rooms = [
     color: '#9ac7a2',
     description: 'Mess hall · Meet the crew',
     code: '03',
+    width: 16,
+    depth: 14,
+    height: 5,
   },
   {
     name: 'Your quarters',
@@ -54,6 +64,9 @@ export const rooms = [
     color: '#bba4e4',
     description: 'Private cabin · A place to call home',
     code: '04',
+    width: 12,
+    depth: 14,
+    height: 4.6,
   },
 ] as const;
 export const concourse = {
@@ -68,7 +81,18 @@ export const galleryRadius = 19;
 export const galleryAngle = Math.PI / 4;
 const innerRadius = 26;
 const outerRadius = 34;
-export const stationSpawn = { x: 0, z: 56 };
+export const stationSpawn = { x: 0, z: 49.5 };
+export const roomEntrance = 40;
+
+// A01 always belongs to the player. Keep the two service lanes open between
+// the central pad and the visiting ships, even with the widest wings fitted.
+export const berths = [
+  { id: 'A01', side: 0, outward: 52, visitor: null },
+  { id: 'A02', side: -14, outward: 49, visitor: { shipId: 'atlas', paintId: 'cobalt' } },
+  { id: 'A03', side: 14, outward: 49, visitor: { shipId: 'arrow', paintId: 'crimson' } },
+  { id: 'A04', side: -14, outward: 65, visitor: { shipId: 'pathfinder', paintId: 'graphite' } },
+  { id: 'A05', side: 14, outward: 65, visitor: { shipId: 'atlas', paintId: 'ivory' } },
+] as const;
 
 // Each room uses the same outward-facing coordinates. This keeps its passage,
 // furnishings, walls, and signs aligned wherever it attaches to the ring.
@@ -91,6 +115,7 @@ interface Obstacle {
   depth: number;
   height: number;
   kind: string;
+  berth?: (typeof berths)[number];
   angle: number;
 }
 const furniture: Obstacle[] = [];
@@ -102,28 +127,41 @@ function furnish(
   depth: number,
   height: number,
   kind: string,
+  berth?: (typeof berths)[number],
 ) {
   const angle = rooms[roomIndex].angle;
-  furniture.push({ ...worldPoint(angle, side, outward), width, depth, height, kind, angle });
+  furniture.push({ ...worldPoint(angle, side, outward), width, depth, height, kind, angle, berth });
 }
-furnish(3, 6, 53, 3, 5, 0.65, 'bed'); // Bed
-furnish(3, -6, 55, 5, 1.8, 1.1, 'desk'); // Cabin desk
-furnish(3, 8, 44, 1.5, 3, 2.6, 'locker'); // Locker
-furnish(2, 0, 52, 6, 2.5, 1, 'table'); // Mess table
-furnish(2, -8, 46, 2, 4, 2, 'supplies'); // Supplies
-furnish(1, 0, 56, 10, 2, 1.2, 'console'); // Control consoles
-furnish(1, 5, 47, 3, 3, 1, 'navigation'); // Navigation display
-furnish(0, 0, 53, 8, 9, 2, 'ship'); // Parked ship
-for (const side of [-2, 2])
-  for (const outward of [49.5, 54.5]) furnish(2, side, outward, 1.1, 0.8, 0.6, 'seat');
-
+furnish(3, 4.2, 46, 1.9, 2.7, 0.45, 'bed'); // Bed
+furnish(3, -3.85, 51.8, 3.3, 1.2, 0.85, 'desk'); // Cabin desk
+furnish(3, 4.95, 42.4, 1.15, 2.4, 2.4, 'locker'); // Locker
+furnish(2, 0, 48.5, 5.4, 1.65, 0.8, 'table'); // Mess table
+furnish(2, -6.65, 46, 1.6, 3, 2.2, 'supplies'); // Supplies
+furnish(1, 0, 49.4, 10, 1.65, 1.05, 'console'); // Control consoles
+furnish(1, 3.95, 44.7, 2.8, 2.8, 0.95, 'navigation'); // Navigation display
+for (const berth of berths) furnish(0, berth.side, berth.outward, 10.6, 10, 2, 'ship', berth); // Parked ship
+furnish(0, 6.8, 50, 0.8, 0.6, 1.4, 'terminal');
 for (const side of [-1, 1]) {
+  furnish(0, side * 4.8, 66, 2.8, 2, 1.5, 'cargo');
+  furnish(0, side * 4.8, 68.2, 2.8, 2, 0.75, 'cargo');
+  furnish(2, side * 5.5, 52.85, 2.8, 1.2, 0.55, 'banquette');
+  furnish(2, side * 3.15, 52.85, 1.3, 1.2, 0.75, 'planter');
   furnish(3, side * 8, 27, 4, 1.4, 0.55, 'bench');
   furnish(3, side * 5, 27, 1.6, 1.4, 0.85, 'planter');
 }
-furnish(3, -6, 45, 5, 1.8, 0.52, 'sofa');
-furnish(3, -6, 48, 3, 1.4, 0.45, 'coffee');
-furnish(3, -9, 45, 1, 1, 0.85, 'planter');
+for (const side of [-1.85, 0, 1.85])
+  for (const outward of [47, 50]) furnish(2, side, outward, 0.83, 0.7, 0.47, 'seat');
+furnish(3, -3.55, 43, 3, 1.25, 0.52, 'sofa');
+furnish(3, -3.55, 45.2, 2.35, 1.1, 0.45, 'coffee');
+furnish(3, -5.25, 44.6, 0.8, 0.8, 0.85, 'planter');
+
+function insideRoom(room: (typeof rooms)[number], side: number, outward: number) {
+  return (
+    Math.abs(side) <= room.width / 2 &&
+    outward >= roomEntrance &&
+    outward <= roomEntrance + room.depth
+  );
+}
 
 function inGallery(x: number, z: number) {
   return Math.abs(Math.atan2(x, z)) <= galleryAngle && Math.hypot(x, z) <= outerRadius;
@@ -136,18 +174,18 @@ function insideFloor(x: number, z: number) {
   return rooms.some((room) => {
     const { side, outward } = localPoint(room.angle, x, z);
     return (
-      (Math.abs(side) <= 3 && outward >= 32 && outward <= 40.2) ||
-      (Math.abs(side) <= 11 && outward >= 40 && outward <= 62)
+      (Math.abs(side) <= 3 && outward >= 32 && outward <= roomEntrance + 0.2) ||
+      insideRoom(room, side, outward)
     );
   });
 }
 export function roomAt(x: number, z: number) {
   if (inGallery(x, z) && Math.hypot(x, z) >= galleryRadius) return concourse;
-  if (Math.abs(x) <= 3 && z >= 34 && z < 40) return residential;
+  if (Math.abs(x) <= 3 && z >= 34 && z < roomEntrance) return residential;
   return (
     rooms.find((room) => {
       const { side, outward } = localPoint(room.angle, x, z);
-      return Math.abs(side) <= 11 && outward >= 40 && outward <= 62;
+      return insideRoom(room, side, outward);
     }) ?? promenade
   );
 }
@@ -179,12 +217,12 @@ const crew = [
     name: 'Mara · Dockmaster',
     heading: -Math.PI / 2,
     ...worldPoint(rooms[0].angle, -5, 46),
-    line: 'Your shuttle is ready. The boarding terminal beside the ship will take you to flight preparation.',
+    line: 'Your ship is on the center pad, A01. Follow the blue lights to the boarding terminal on the left.',
   },
   {
     name: 'Ivo · Navigator',
     heading: Math.PI,
-    ...worldPoint(rooms[1].angle, -4, 52),
+    ...worldPoint(rooms[1].angle, -3.5, 46.8),
     line: 'Wayfarer is a home between worlds. Check the navigation table before heading into the unknown.',
   },
   {
@@ -196,7 +234,7 @@ const crew = [
   {
     name: 'Sol · Crew',
     heading: -Math.PI / 2,
-    ...worldPoint(rooms[2].angle, -4, 53),
+    ...worldPoint(rooms[2].angle, -4, 51.3),
     line: 'Grab something from the dispenser. Watching the stars from the promenade never gets old.',
   },
   {
@@ -219,13 +257,13 @@ const crew = [
   },
   {
     name: 'Lena · Operations',
-    ...worldPoint(rooms[1].angle, 3, 54),
+    ...worldPoint(rooms[1].angle, 1, 47.75),
     heading: Math.PI,
     line: 'Air, water, power. Keep those three happy and a station starts to feel like a town.',
   },
   {
     name: 'Jules · Botanist',
-    ...worldPoint(rooms[2].angle, -4, 50.5),
+    ...worldPoint(rooms[2].angle, -4, 48.5),
     heading: Math.PI / 2,
     line: 'Sol keeps asking when the next hydroponics harvest is ready. Another two days, if the grow lights behave.',
   },
@@ -247,33 +285,33 @@ export const stationInteractions: StationInteraction[] = [
   {
     id: 'bunk',
     label: 'Rest in your bunk',
-    ...worldPoint(0, 3.7, 53),
+    ...worldPoint(0, 2.5, 46),
     dialogue:
       'You take a moment to rest. Your cabin is quiet, and the hum of the station feels like home.',
   },
   {
     id: 'desk',
     label: 'Read your welcome message',
-    ...worldPoint(0, -6, 53),
+    ...worldPoint(0, -3.85, 50.5),
     dialogue:
       'CREW SERVICES: Cabin 04 is yours. Explore the habitat ring, meet the crew, and report to Dock 01 when you’re ready to depart.',
   },
   {
     id: 'navigation',
     label: 'Inspect the star chart',
-    ...worldPoint(Math.PI, 2.5, 47),
+    ...worldPoint(Math.PI, 1.7, 44.7),
     dialogue:
       'NAVIGATION: Pelagos and the surrounding worlds await. Your ship’s navigation system can plot a jump after departure.',
   },
   {
     id: 'supplies',
     label: 'Use the refreshment dispenser',
-    ...worldPoint(Math.PI / 2, -6, 46),
+    ...worldPoint(Math.PI / 2, -6.5, 43.6),
     dialogue: 'The dispenser serves a warm drink. A small comfort, a long way from home.',
   },
   {
     id: 'shuttle',
-    label: 'Board shuttle',
+    label: 'Board your ship · A01',
     ...worldPoint(-Math.PI / 2, 5.8, 50),
     dialogue: '',
     board: true,
@@ -294,7 +332,10 @@ export function interactionAt(x: number, z: number) {
     .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z))[0];
 }
 
-export function createStation(onBoard: () => void = () => {}) {
+export function createStation(
+  onBoard: () => void = () => {},
+  getShip: () => ShipSelection = () => ({ shipId: shipTypes[0].id, paintId: paints[0].id }),
+) {
   let controls = readControls();
   let capture = () => {};
   let releaseMouse = () => {};
@@ -395,6 +436,9 @@ export function createStation(onBoard: () => void = () => {}) {
         renderer.camera.fov = 67;
         renderer.camera.near = 0.08;
         renderer.camera.updateProjectionMatrix();
+        const playerShip = getShip();
+        const shipName = (selection: ShipSelection) =>
+          shipTypes.find((type) => type.id === selection.shipId)!.name;
         const cameraBlockers: THREE.Object3D[] = [];
         type Finish = 'deck' | 'panel' | 'alloy' | 'fabric' | 'display';
         const surfaceMaps = new Map<
@@ -800,57 +844,164 @@ export function createStation(onBoard: () => void = () => {}) {
             5,
           );
         }
+        const steel = '#34414b';
+        const ivory = '#d9cdb9';
+        const amber = '#ffbb71';
+        const ice = '#96e3ff';
         rooms.forEach((room) => {
-          const a = room.angle;
+          const { angle: a, width, depth, height } = room;
+          const half = width / 2;
+          const mid = roomEntrance + depth / 2;
+          const end = roomEntrance + depth;
+          const hangar = room === rooms[0];
+          const cabin = room === rooms[3];
+          const commons = room === rooms[2];
+          const lamp = commons ? '#ffd79f' : cabin ? '#ffe3c4' : '#c3e3ec';
           radialBox(a, 0, 36.8, -0.15, 6, 0.3, 7.2, '#65737a', false, false, 'deck');
-          radialBox(a, 0, 51, -0.15, 22, 0.3, 22, '#65737a', false, false, 'deck');
+          radialBox(
+            a,
+            0,
+            mid,
+            -0.15,
+            width,
+            0.3,
+            depth,
+            hangar ? '#414d56' : commons ? '#766656' : '#65737a',
+            false,
+            false,
+            'deck',
+          );
           radialBox(a, 0, 36.8, 4.5, 6.2, 0.25, 7.2, '#46535b', false, true);
-          radialBox(a, 0, 51, 5.8, 22.2, 0.3, 22.2, '#414e57', false, true);
+          radialBox(
+            a,
+            0,
+            mid,
+            height,
+            width + 0.2,
+            0.3,
+            depth + 0.2,
+            hangar ? '#202b34' : '#414e57',
+            false,
+            true,
+          );
           // Leave a wide doorway in each shared wall. The same rectangles build the walls
           // and block movement, so the openings you see are the openings you can walk through.
           for (const side of [-1, 1]) {
             radialBox(a, side * 3.1, 36.8, 2.2, 0.2, 4.4, 6.4, '#435b6c', false, true);
-            radialBox(a, side * 7, 40, 2.9, 8, 5.8, 0.25, '#78868c', false, true);
-            radialBox(a, side * 11, 51, 2.9, 0.25, 5.8, 22, '#64747d', false, true);
+            radialBox(
+              a,
+              (side * (half + 3)) / 2,
+              roomEntrance,
+              height / 2,
+              half - 3,
+              height,
+              0.25,
+              '#78868c',
+              false,
+              true,
+            );
+            radialBox(
+              a,
+              side * half,
+              mid,
+              height / 2,
+              0.25,
+              height,
+              depth,
+              hangar ? '#384753' : '#64747d',
+              false,
+              true,
+            );
             radialBox(a, side * 2.9, 35, 2.1, 0.12, 4.2, 0.15, room.color, true);
-            radialBox(a, side * 9.5, 51, 0.025, 0.05, 0.03, 20, room.color, true);
-            for (const r of [44, 50, 57])
-              radialBox(a, side * 10.8, r, 2.4, 0.12, 3.5, 0.5, '#61768a');
-            radialBox(a, side * 10.78, 54, 1.35, 0.12, 1.1, 2.4, '#25323a');
-            for (let slat = 0; slat < 7; slat++)
+            radialBox(a, side * (half - 0.2), mid, 0.18, 0.16, 0.32, depth - 0.2, steel);
+            for (let r = 42; r < end; r += hangar ? 5 : 3) {
+              radialBox(a, side * (half - 0.21), r, height / 2, 0.24, height, 0.35, steel);
+              radialBox(a, side * (half - 0.35), r, 2.4, 0.06, 1.7, 0.15, room.color, true);
+            }
+            radialBox(a, side * (half - 0.25), mid, height - 0.85, 0.2, 0.24, depth, steel);
+            radialBox(a, side * (half - 0.36), mid, height - 0.92, 0.04, 0.055, depth, lamp, true);
+            if (!cabin) {
+              radialBox(a, side * 2.6, mid, 0.012, 0.05, 0.018, depth - 0.8, room.color);
+              radialBox(a, side * half * 0.62, mid, height - 0.3, 0.3, 0.2, depth, steel);
               radialBox(
                 a,
-                side * 10.68,
-                54,
-                0.92 + slat * 0.14,
-                0.12,
-                0.045,
-                2.15,
-                '#7a8587',
-                false,
-                false,
-                'alloy',
+                side * half * 0.62,
+                mid,
+                height - 0.42,
+                0.15,
+                0.05,
+                depth - 0.7,
+                lamp,
+                true,
               );
-            radialBox(a, side * 8, 51, 5.42, 0.12, 0.14, 21, '#87918d', false, false, 'alloy');
-            radialBox(a, side * 10.8, 51, 0.18, 0.16, 0.32, 21.8, '#35434c');
+            }
           }
-          if (a === 0) {
-            for (const y of [0.55, 5.25]) box(0, y, 62, 22, 1.1, 0.25, '#43515b', false, 0, true);
-            box(0, 2.9, 62, 22, 3.6, 0.1, '#354b5c', false, 0, true).material = glass;
-            for (let x = -10; x <= 10; x += 2.5) box(x, 2.9, 61.9, 0.12, 3.7, 0.22, '#293741');
-          } else radialBox(a, 0, 62, 2.9, 22, 5.8, 0.25, '#78868c', false, true);
-          radialBox(a, 0, 40, 5.1, 6, 1.4, 0.25, '#78868c', false, true);
+          // Observation glass fills the upper wall. A solid sill and header
+          // hide the floor and roof edges from the other side of the ring.
+          const sill = hangar ? 0.65 : 1.05;
+          const lintel = hangar ? 2.5 : 1;
+          radialBox(a, 0, end, sill / 2, width, sill, 0.3, steel, false, true);
+          radialBox(a, 0, end, height - lintel / 2, width, lintel, 0.3, steel, false, true);
+          radialBox(
+            a,
+            0,
+            end,
+            (height + sill - lintel) / 2,
+            width,
+            height - sill - lintel,
+            0.12,
+            '#354b5c',
+            false,
+            true,
+          ).material = glass;
+          for (let x = -half; x <= half; x += hangar ? 14 : width / 5)
+            radialBox(a, x, end - 0.1, height / 2, hangar ? 0.65 : 0.13, height, 0.24, steel);
+          radialBox(a, 0, end - 0.18, sill, width, 0.05, 0.08, room.color, true);
+          radialBox(
+            a,
+            0,
+            roomEntrance,
+            (height + 3.6) / 2,
+            6,
+            height - 3.6,
+            0.25,
+            steel,
+            false,
+            true,
+          );
           radialBox(a, 0, 35, 4.25, 6, 0.12, 0.15, room.color, true);
-          for (const outward of [44, 51, 58])
-            radialBox(a, 0, outward, 5.6, 12, 0.08, 0.3, '#c3e3ec', true);
-          const lightPosition = worldPoint(a, 0, 51);
+          if (commons) {
+            for (const side of [-1, 1]) {
+              for (let i = 0; i < 22; i++)
+                radialBox(
+                  a,
+                  side * 7.8,
+                  48 + i * 0.25,
+                  2.25,
+                  0.12,
+                  3.6,
+                  0.12,
+                  '#926143',
+                  false,
+                  false,
+                  'alloy',
+                );
+              radialBox(a, side * 7.65, 50.62, 3.94, 0.12, 0.05, 5.5, amber, true);
+            }
+          }
+          if (!hangar && !cabin)
+            for (const outward of [mid - 3, mid, mid + 3]) {
+              radialBox(a, 0, outward, height - 0.25, width * 0.57, 0.2, 0.65, steel);
+              radialBox(a, 0, outward, height - 0.36, width * 0.54, 0.06, 0.27, lamp, true);
+            }
+          const lightPosition = worldPoint(a, 0, mid);
           const roomLight = new THREE.PointLight(
-            a === 0 ? '#ffd5a4' : '#e5eeeb',
-            a === 0 ? 52 : 32,
-            18,
+            lamp,
+            hangar ? 370 : cabin ? 22 : 34,
+            hangar ? 36 : 16,
             2,
           );
-          roomLight.position.set(lightPosition.x, 4.8, lightPosition.z);
+          roomLight.position.set(lightPosition.x, height - (hangar ? 3 : 1), lightPosition.z);
           renderer.scene.add(roomLight);
           const entrance = worldPoint(a, 0, 34.3);
           sign(
@@ -862,31 +1013,113 @@ export function createStation(onBoard: () => void = () => {}) {
             room.color,
             5.4,
           );
-          const back = worldPoint(a, 0, 61.7);
+          const back = worldPoint(a, 0, end - 0.24);
           sign(
-            `WAYFARER / ${room.name.toUpperCase()}`,
+            hangar ? 'WAYFARER   /   FLIGHT DECK  01' : `WAYFARER / ${room.name.toUpperCase()}`,
             back.x,
-            3.8,
+            height - lintel / 2,
             back.z,
             a + Math.PI,
             room.color,
-            9,
+            hangar ? 13 : 5.2,
           );
           const exit = worldPoint(a, 0, 40.2);
           sign(
-            a === 0 ? 'CENTRAL CONCOURSE   ↑' : '← ORBITAL PROMENADE →',
+            cabin ? 'CENTRAL CONCOURSE   ↑' : '← ORBITAL PROMENADE →',
             exit.x,
-            4.8,
+            4.03,
             exit.z,
             a,
             '#a9e8f3',
-            5.5,
+            4.8,
           );
         });
-        const steel = '#34414b';
-        const ivory = '#d9cdb9';
-        const amber = '#ffbb71';
-        const ice = '#96e3ff';
+
+        // Runways sit beneath a travelling bridge crane. The side galleries
+        // and their supports leave the full width of each service lane clear.
+        const dock = rooms[0].angle;
+        for (const side of [-1, 1]) {
+          for (const y of [5.6, 9.6]) {
+            radialBox(dock, side * 20.95, 57, y, 2.1, 0.52, 33.6, steel);
+            radialBox(dock, side * 19.86, 57, y, 0.08, 0.12, 33.4, amber, true);
+            for (let r = 41; r < 74; r += 2) {
+              radialBox(dock, side * 20, r, y + 0.78, 0.065, 1.05, 0.065, ivory);
+            }
+            for (const rail of [0.8, 1.3])
+              radialBox(dock, side * 20, 57, y + rail, 0.07, 0.06, 33, ivory);
+          }
+          for (const r of [43, 51, 59, 67, 72]) {
+            radialBox(dock, side * 11, r, 11.38, 22, 0.85, 0.5, '#526473');
+            radialBox(dock, side * 11, r, 10.88, 15, 0.14, 0.32, '#e1f6ff', true);
+            radialBox(dock, side * 19.65, r, 9.43, 5.6, 0.4, 0.6, '#83919b').rotateZ(
+              (-side * Math.PI) / 4,
+            );
+          }
+          radialBox(dock, side * 7, 57, 10.4, 0.48, 0.6, 33.6, '#bc7538');
+          for (let r = 42; r < 73; r += 2)
+            radialBox(dock, side * 7, r, 0.024, 0.18, 0.02, 1.15, side > 0 ? ice : amber, true);
+          for (const r of [48, 65]) {
+            const p = worldPoint(dock, side * 14, r);
+            const light = new THREE.PointLight(r === 48 ? '#ffcd98' : '#9fceff', 115, 17);
+            light.position.set(p.x, 7, p.z);
+            renderer.scene.add(light);
+          }
+        }
+        // The blue route turns left at the threshold and stops at the boarding kiosk.
+        for (let i = 0; i < 6; i++) {
+          for (const side of [-1, 1]) {
+            radialBox(
+              dock,
+              0.5 + i * 1.04,
+              43.25 + side * 0.16,
+              0.026,
+              0.36,
+              0.022,
+              0.07,
+              ice,
+              true,
+            ).rotation.y += side * 0.66;
+          }
+        }
+        const crane = new THREE.Group();
+        crane.rotation.y = dock;
+        renderer.scene.add(crane);
+        const girder = (x: number, y: number, w: number, h: number, d: number, color: string) => {
+          const mesh = new THREE.Mesh(
+            new THREE.BoxGeometry(w, h, d),
+            material(color, false, 'alloy'),
+          );
+          mesh.position.set(x, y, 0);
+          crane.add(mesh);
+        };
+        girder(0, 9.8, 15, 0.54, 1.1, '#c98835');
+        girder(-2, 9.2, 2, 0.8, 1.6, steel);
+        for (const x of [-2.58, -1.42]) girder(x, 8.1, 0.055, 1.7, 0.055, ivory);
+        girder(-2, 7.21, 1.55, 0.25, 0.5, '#c98835');
+        const chart = new THREE.Group();
+        const chartPosition = worldPoint(rooms[1].angle, 3.95, 44.7);
+        chart.position.set(chartPosition.x, 1.94, chartPosition.z);
+        chart.rotation.z = 0.25;
+        renderer.scene.add(chart);
+        // A miniature system turns above the navigation table.
+        for (const orbit of [0.42, 0.72, 1.06]) {
+          const path = new THREE.Mesh(
+            new THREE.TorusGeometry(orbit, 0.006, 6, 64),
+            material(ice, true),
+          );
+          path.rotation.x = Math.PI / 2;
+          chart.add(path);
+          const globe = new THREE.Mesh(
+            new THREE.SphereGeometry(orbit * 0.11, 18, 12),
+            material(orbit === 0.72 ? amber : ice, true),
+          );
+          globe.position.set(orbit * Math.cos(orbit * 7), 0, orbit * Math.sin(orbit * 7));
+          chart.add(globe);
+        }
+        chart.add(
+          new THREE.Mesh(new THREE.SphereGeometry(0.18, 24, 16), material('#ffdab2', true)),
+        );
+        let stationTime = 0;
         const rounded = (
           x: number,
           y: number,
@@ -909,14 +1142,14 @@ export function createStation(onBoard: () => void = () => {}) {
         };
         // Warm acoustic slats frame a recessed seating area opposite the bunk.
         for (const side of [-1, 1]) {
-          box(side * 7, 2.8, 40.2, 7.65, 5.4, 0.26, steel);
-          for (let i = 0; i < 28; i++)
+          box(side * 4.5, 2.2, 40.2, 2.9, 4.4, 0.26, steel);
+          for (let i = 0; i < 11; i++)
             box(
-              side * (3.45 + i * 0.26),
-              2.85,
+              side * (3.12 + i * 0.26),
+              2.25,
               40.4,
-              0.15,
-              5.25,
+              0.14,
+              4.15,
               0.18,
               '#ab7750',
               false,
@@ -924,15 +1157,17 @@ export function createStation(onBoard: () => void = () => {}) {
               false,
               'alloy',
             );
-          box(side * 7, 0.28, 40.53, 7.65, 0.055, 0.06, amber, true);
-          for (const z of [43, 48, 53, 58]) {
-            rounded(side * 10.72, 2.9, z, 0.26, 4.6, 4.8, ivory, 0.1);
-            box(side * 10.56, 1.12, z, 0.05, 0.09, 4.75, steel);
-            box(side * 10.55, 4.86, z, 0.06, 0.055, 3.8, amber, true);
+          box(side * 4.5, 0.28, 40.53, 2.85, 0.055, 0.06, amber, true);
+          for (const z of [42, 46, 50, 53]) {
+            const length = z === 53 ? 1.8 : 3.8;
+            rounded(side * 5.76, 2.22, z, 0.25, 3.35, length, ivory, 0.1);
+            box(side * 5.62, 1.12, z, 0.05, 0.09, length, steel);
+            box(side * 5.61, 3.75, z, 0.06, 0.055, length - 0.3, amber, true);
           }
-          box(side * 6, 5.18, 51, 7.5, 0.65, 20, steel);
-          for (let i = 0; i < 15; i++) box(side * 6, 4.8, 41.7 + i * 1.32, 7.3, 0.14, 1.22, ivory);
-          box(side * 2.33, 4.78, 51, 0.085, 0.12, 19.7, amber, true);
+          box(side * 3.8, 4.2, 47, 4.3, 0.42, 13.8, steel);
+          for (let i = 0; i < 11; i++)
+            box(side * 3.8, 3.95, 40.8 + i * 1.24, 4.1, 0.12, 1.15, ivory);
+          box(side * 1.63, 3.94, 47, 0.085, 0.12, 13.7, amber, true);
           // Flush utility cabinets and twin conduits run between pressure frames.
           for (let bay = 0; bay < 3; bay++) {
             const z = 35 + bay * 2;
@@ -965,15 +1200,15 @@ export function createStation(onBoard: () => void = () => {}) {
         }
         for (let i = 0; i < 15; i++)
           box(0, 0.009, 34.2 + i * 0.4, 2.8, 0.014, 0.365, steel, false, 0, false, 'alloy');
-        box(-6, 0.017, 46.5, 6.5, 0.03, 5.8, '#935632', false, 0, false, 'fabric');
-        for (const x of [-9, -3]) box(x, 0.035, 46.5, 0.06, 0.01, 5.7, ivory);
-        rounded(-6, 2.68, 40.64, 5.3, 2.6, 0.21, steel, 0.1);
-        box(-6, 2.68, 40.76, 5.06, 2.36, 0.04, ice, false, 0, false, 'display');
-        sign('04    /    RESIDENTIAL', 6.8, 2.8, 40.6, 0, '#ffce91', 5);
+        box(-3.55, 0.017, 44, 4.15, 0.03, 4.8, '#935632', false, 0, false, 'fabric');
+        for (const x of [-5.45, -1.65]) box(x, 0.035, 44, 0.04, 0.01, 4.7, ivory);
+        rounded(-4.5, 2.35, 40.64, 2.52, 1.48, 0.21, steel, 0.1);
+        box(-4.5, 2.35, 40.76, 2.36, 1.28, 0.04, ice, false, 0, false, 'display');
+        sign('04   /   RESIDENTIAL', 4.45, 3.12, 40.6, 0, '#ffce91', 2.7);
         // A single shadow-casting fixture covers the cabin. Smaller lamps only add local light.
-        const pendant = new THREE.SpotLight('#ffdfba', 185, 18, 1.15, 0.65);
-        pendant.position.set(-5, 4.6, 47);
-        pendant.target.position.set(-4, 0, 47);
+        const pendant = new THREE.SpotLight('#ffdfba', 63, 12, 1.15, 0.65);
+        pendant.position.set(-3.5, 3.66, 45.2);
+        pendant.target.position.set(-3.5, 0, 45.2);
         pendant.castShadow = true;
         pendant.shadow.mapSize.set(1024, 1024);
         pendant.shadow.normalBias = 0.025;
@@ -1007,6 +1242,7 @@ export function createStation(onBoard: () => void = () => {}) {
           transparent: true,
           depthWrite: false,
         });
+        const parkedHulls: THREE.Object3D[] = [];
         furniture.forEach((item) => {
           const shade = new THREE.Mesh(
             new THREE.PlaneGeometry(item.width * 1.85 + 0.6, item.depth * 1.85 + 0.6),
@@ -1063,7 +1299,7 @@ export function createStation(onBoard: () => void = () => {}) {
                 rounded(
                   x + (side * width) / 4,
                   1.04,
-                  z - 0.67,
+                  z - 0.48,
                   width / 2 - 0.06,
                   0.99,
                   0.39,
@@ -1074,14 +1310,14 @@ export function createStation(onBoard: () => void = () => {}) {
             }
             prop(0, depth / 2 - 0.18, 0.25, width - 0.5, 0.04, 0.06, amber, true);
           } else if (item.kind === 'coffee') {
-            prop(0, 0, 0.26, 2.45, 0.5, 0.88, steel);
-            rounded(item.x, 0.55, item.z, 3, 0.12, 1.4, '#c6a480', 0.06);
+            prop(0, 0, 0.26, 1.9, 0.5, 0.74, steel);
+            rounded(item.x, 0.55, item.z, 2.35, 0.12, 1.1, '#c6a480', 0.06);
             prop(-0.6, 0, 0.64, 0.75, 0.06, 0.49, steel).rotation.y = 0.24;
             const cup = new THREE.Mesh(
               new THREE.CylinderGeometry(0.095, 0.08, 0.2, 24),
               material(ivory, false),
             );
-            cup.position.set(-5.25, 0.71, 48);
+            cup.position.set(item.x + 0.65, 0.71, item.z);
             renderer.scene.add(cup);
           } else if (item.kind === 'planter') {
             const { x, z, width, depth } = item;
@@ -1101,16 +1337,106 @@ export function createStation(onBoard: () => void = () => {}) {
               leaf.translateY(leaf.scale.y);
               renderer.scene.add(leaf);
             }
-          } else if (item.kind === 'ship') {
+          } else if (item.berth) {
             // A parked shuttle sits inside its collision footprint, leaving a path around it.
-            box(item.x, 1.4, item.z, 3, 2, 8, '#aebdc8', false, a, true);
-            prop(0, 0, 1.2, 7.8, 0.35, 4, '#607e98');
-            prop(0, -1, 2.5, 2.2, 0.7, 3, '#4b98b4');
+            const berth = item.berth;
+            const selection = berth.visitor ?? playerShip;
+            const beacon = berth.visitor ? amber : ice;
+            const ship = createShip();
+            ship.setSelection(selection);
+            ship.object.name = berth.id;
+            ship.object.rotation.y = a;
+            ship.object.scale.setScalar(0.75);
+            ship.object.position.set(
+              item.x,
+              selection.shipId === 'pathfinder' ? 1.93 : 1.48,
+              item.z,
+            );
+            // Center the nose and engine housings over the pad. Keep only the
+            // visible hull in camera tests so unused variants never block the view.
+            ship.object.translateZ(selection.shipId === 'pathfinder' ? 1.15 : 0.97);
+            ship.object.traverseVisible((child) => {
+              const mesh = child as THREE.Mesh;
+              if (mesh.isMesh) parkedHulls.push(mesh);
+            });
+            renderer.scene.add(ship.object);
+            prop(0, 0, 0.038, 11.7, 0.065, 11.4, '#35434b', false, 'deck');
+            const apron = new THREE.Mesh(
+              new THREE.RingGeometry(5.15, 5.28, 8, 1, Math.PI / 8),
+              material(berth.visitor ? '#da9e5f' : '#71c4db', false, 'alloy'),
+            );
+            apron.rotation.x = -Math.PI / 2;
+            apron.position.set(item.x, 0.076, item.z);
+            renderer.scene.add(apron);
+            shade.position.y = 0.085;
             for (const side of [-1, 1]) {
-              prop(side * 1.8, 2.8, 1.5, 1, 1, 2, '#526a80');
-              prop(side * 1.8, 3.85, 1.5, 0.7, 0.7, 0.1, '#6ee3fa', true);
-              prop(side * 2.5, 0, 0.4, 0.25, 0.8, 3, '#354559');
+              prop(side * 5.65, 0, 0.08, 0.09, 0.02, 11, beacon, true);
+              prop(0, side * 5.45, 0.08, 11, 0.02, 0.085, beacon);
+              for (const corner of [-1, 1]) {
+                prop(side * 4.95, corner * 5, 0.1, 1.15, 0.06, 0.16, beacon, true);
+                for (let stripe = 0; stripe < 6; stripe++)
+                  prop(
+                    side * (3.6 + stripe * 0.28),
+                    corner * 4.5,
+                    0.082,
+                    0.14,
+                    0.02,
+                    0.55,
+                    '#e3ae65',
+                  ).rotation.y += 0.42;
+              }
+              prop(side * 0.62, 1.45, 0.24, 0.58, 0.36, 1.5, steel);
+              prop(side * 0.62, 1.45, 0.89, 0.25, 1.24, 0.34, '#a0a6a8');
             }
+            // Recessed work lamps and guide marks make the approach to each pad readable.
+            for (const x of [-4.8, 4.8]) {
+              prop(x, -5.16, 0.17, 0.48, 0.2, 0.46, steel);
+              prop(x, -5.17, 0.29, 0.38, 0.05, 0.33, beacon, true);
+            }
+            prop(0, -0.84, 0.8, 0.26, 1.5, 0.4, '#929ca1');
+            prop(0, -0.84, 0.18, 0.64, 0.25, 1.15, steel);
+            const label = worldPoint(a, berth.side, berth.outward - 5.95);
+            const title = berth.visitor
+              ? shipName(selection)
+              : 'YOUR SHIP · ' + shipName(selection);
+            sign(
+              `${berth.id}   /   ${title.toUpperCase()}`,
+              label.x,
+              4.55,
+              label.z,
+              a + Math.PI,
+              beacon,
+              6.6,
+            );
+            prop(0, -5.86, 4.55, 6.75, 1.16, 0.14, steel);
+            for (const side of [-1, 1]) prop(side * 2.8, -5.86, 8.25, 0.075, 6.4, 0.08, steel);
+          } else if (item.kind === 'cargo') {
+            box(
+              item.x,
+              item.height / 2,
+              item.z,
+              item.width,
+              item.height,
+              item.depth,
+              '#956039',
+              false,
+              a,
+              true,
+            );
+            for (const x of [-1.25, 0, 1.25])
+              prop(x, 0, item.height / 2, 0.11, item.height + 0.06, item.depth + 0.06, steel);
+            prop(-0.6, -1.03, item.height * 0.6, 0.54, 0.24, 0.04, ivory);
+          } else if (item.kind === 'terminal') {
+            box(item.x, 0.66, item.z, 0.62, 1.32, 0.54, steel, false, a, true);
+            prop(0, 0, 1.44, 0.88, 0.55, 0.28, steel).rotateX(0.28);
+            prop(0, -0.15, 1.48, 0.76, 0.41, 0.035, ice, false, 'display').rotateX(0.28);
+            prop(0, -0.29, 0.87, 0.46, 0.08, 0.04, ice, true);
+            prop(0, 0.25, 1.35, 0.1, 2.7, 0.1, steel);
+            sign('A01  /  BOARD', item.x, 2.56, item.z, a + Math.PI, ice, 2.35);
+          } else if (item.kind === 'banquette') {
+            prop(0, 0, 0.26, item.width, 0.52, item.depth, steel);
+            prop(0, 0, 0.63, item.width, 0.22, item.depth, '#ab6846', false, 'fabric');
+            prop(0, 0.48, 1.11, item.width, 0.8, 0.27, '#ab6846', false, 'fabric');
           } else {
             box(
               item.x,
@@ -1126,19 +1452,27 @@ export function createStation(onBoard: () => void = () => {}) {
               item.kind === 'bed' || item.kind === 'seat' ? 'fabric' : 'alloy',
             );
             if (item.kind === 'desk') {
-              prop(0, 0.72, 1.85, 0.14, 1.5, 0.14, steel);
-              prop(0, 0.63, 2.14, 2.85, 1.45, 0.15, steel);
-              prop(0, 0.54, 2.14, 2.72, 1.32, 0.04, ice, false, 'display');
-              for (const side of [-1, 1])
-                prop(side * 2.15, -0.91, 0.54, 0.035, 0.91, 0.035, amber, true);
+              prop(0, 0.43, 1.26, 0.12, 0.74, 0.14, steel);
+              prop(0, 0.35, 1.58, 1.76, 0.94, 0.15, steel);
+              prop(0, 0.26, 1.58, 1.64, 0.82, 0.04, ice, false, 'display');
             }
             if (item.kind === 'bed') {
-              rounded(item.x, 0.8, item.z, 2.88, 0.36, 4.85, ivory, 0.16, 'fabric');
-              rounded(item.x, 1.15, item.z + 2.35, 3, 2.25, 0.32, steel, 0.15);
-              prop(0, 2.16, 2, 2.65, 0.055, 0.08, amber, true);
-              rounded(6, 1, 52.3, 2.91, 0.19, 3.4, '#4d747a', 0.09, 'fabric');
-              for (const x of [5.35, 6.65])
-                rounded(x, 1.09, 54.55, 1.23, 0.32, 0.88, ivory, 0.16, 'fabric');
+              rounded(item.x, 0.56, item.z, 1.87, 0.26, 2.63, ivory, 0.13, 'fabric');
+              rounded(item.x, 0.78, item.z + 1.25, 1.9, 1.56, 0.21, steel, 0.1);
+              prop(0, 1.13, 1.34, 1.63, 0.045, 0.08, amber, true);
+              rounded(item.x, 0.72, item.z - 0.42, 1.89, 0.16, 1.84, '#4d747a', 0.075, 'fabric');
+              for (const side of [-1, 1])
+                rounded(
+                  item.x + side * 0.43,
+                  0.77,
+                  item.z + 0.82,
+                  0.8,
+                  0.22,
+                  0.56,
+                  ivory,
+                  0.1,
+                  'fabric',
+                );
             }
             if (['desk', 'console', 'navigation'].includes(item.kind)) {
               prop(0, 0, item.height + 0.05, item.width * 0.9, 0.1, item.depth * 0.85, '#263741');
@@ -1171,6 +1505,21 @@ export function createStation(onBoard: () => void = () => {}) {
                   screen.rotateX(-0.3);
                 }
             }
+            if (item.kind === 'seat') {
+              const back = center.outward < 48.5 ? -1 : 1;
+              prop(0, back * 0.32, 0.83, 0.82, 0.68, 0.1, '#6c817e', false, 'fabric');
+            }
+            if (item.kind === 'table') {
+              // Leave trays and cups at occupied places under the pendant lights.
+              for (const x of [-1.85, 0, 1.85]) {
+                const z = x === 0 ? 0.36 : -0.36;
+                prop(x, z, 0.9, 0.75, 0.045, 0.48, steel);
+                prop(x + 0.27, z, 1.02, 0.14, 0.2, 0.14, ivory);
+                prop(x, 0, 3.89, 0.045, 1.93, 0.045, steel);
+                prop(x, 0, 2.94, 1.18, 0.18, 0.55, steel);
+                prop(x, 0, 2.83, 1.08, 0.05, 0.45, amber, true);
+              }
+            }
             if (item.kind === 'table' || item.kind === 'seat') {
               prop(
                 0,
@@ -1185,20 +1534,22 @@ export function createStation(onBoard: () => void = () => {}) {
               );
             }
             if (item.kind === 'locker') {
-              for (const offset of [-0.65, 0.65])
-                prop(offset, -1.51, 1.3, 0.045, 2.35, 0.025, '#283942');
-              prop(0.35, -1.54, 1.4, 0.08, 0.45, 0.08, '#b6bdb8');
+              for (const offset of [-0.5, 0.5])
+                prop(offset, -1.21, 1.3, 0.045, 2.35, 0.025, '#283942');
+              prop(0.35, -1.24, 1.4, 0.08, 0.45, 0.08, '#b6bdb8');
             }
-            if (item.kind === 'supplies') prop(0, -2.02, 1.25, 1.5, 1, 0.04, '#a6d59a', true);
+            if (item.kind === 'supplies') {
+              prop(0, -1.52, 1.63, 1.35, 0.72, 0.05, ice, false, 'display');
+              prop(0, -1.53, 0.88, 1.24, 0.55, 0.08, steel);
+              prop(0, -1.65, 0.61, 1.34, 0.07, 0.35, ivory);
+              prop(0, -1.57, 1.1, 1.05, 0.04, 0.06, '#a6d59a', true);
+              sign('GALLEY   /   03', item.x - 1.58, 2.01, item.z, a + Math.PI, '#a6d59a', 1.46);
+            }
             if (item.kind === 'locker')
               for (const offset of [-0.8, 0, 0.8])
-                prop(-0.77, offset, 1.7, 0.04, 0.4, 0.12, '#9be7e3', true);
+                prop(-0.6, offset, 1.7, 0.04, 0.4, 0.12, '#9be7e3', true);
           }
         });
-        const boarding = worldPoint(-Math.PI / 2, 6.8, 50);
-        box(boarding.x, 0.7, boarding.z, 0.5, 1.4, 0.5, '#4d6c80');
-        box(boarding.x, 1.5, boarding.z, 0.8, 0.25, 0.8, '#7bdddc', true);
-
         const stars = new Float32Array(1800);
         for (let i = 0; i < stars.length; i += 3) {
           const angle = i * 2.39996;
@@ -1239,6 +1590,8 @@ export function createStation(onBoard: () => void = () => {}) {
         transit.rotation.y = -1.15;
         transit.add(shuttle.object);
         renderer.scene.add(transit);
+        const moon = createPlanet(new THREE.Vector3(-139, -20, -29), 35, '#514d62', '#c5a88f', 1);
+        renderer.scene.add(moon.object);
         // The spindle sits in the vacuum between the observation decks.
         const spindle = new THREE.Group();
         renderer.scene.add(spindle);
@@ -1293,6 +1646,7 @@ export function createStation(onBoard: () => void = () => {}) {
         panels.length = 0;
         batches.clear();
         blockers.clear();
+        cameraBlockers.push(...parkedHulls);
         const person = (x: number, z: number, appearance: CharacterAppearance) => {
           const model = createCrewMember(appearance);
           const shadow = new THREE.Mesh(
@@ -1623,10 +1977,14 @@ export function createStation(onBoard: () => void = () => {}) {
                 Math.atan2(Math.sin(difference), Math.cos(difference)) * (1 - Math.exp(-4 * dt));
               pitch = THREE.MathUtils.damp(pitch, 0.035, 3, dt);
             }
+            stationTime += dt;
+            crane.position.x = -59 - 9 * Math.sin(stationTime * 0.12);
+            chart.rotation.y += dt * 0.27;
             transit.rotation.y += dt * 0.18;
             shuttle.update(dt, time, 0.55, false);
             spindle.rotation.y += dt * 0.065;
             planet.update(dt);
+            moon.update(dt);
             player.animate(dt, dt > 0 ? traveled / dt : 0);
             models.forEach((model) => model.animate(dt, 0));
           }
@@ -1641,7 +1999,9 @@ export function createStation(onBoard: () => void = () => {}) {
             publishElapsed = 0;
             store.update({
               room: roomAt(position.x, position.z).name,
-              nearby: nearest?.label ?? '',
+              nearby: nearest?.board
+                ? `Board ${shipName(playerShip)} · A01`
+                : (nearest?.label ?? ''),
               canBoard: nearest?.board ?? false,
               x: position.x,
               z: position.z,

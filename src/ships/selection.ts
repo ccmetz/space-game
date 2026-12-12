@@ -18,6 +18,7 @@ export function createShipSelection(getStorage: () => SelectionStorage = () => l
 
   return {
     getSnapshot: store.getSnapshot,
+    getConfirmed: () => confirmed,
     subscribe: store.subscribe,
     chooseShip(id: string) {
       if (shipTypes.some((ship) => ship.id === id)) store.update({ shipId: id });

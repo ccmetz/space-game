@@ -17,6 +17,7 @@ import {
   concourse,
   galleryAngle,
   galleryRadius,
+  roomEntrance,
 } from '../station/station.ts';
 
 export function Station({ game, themeSelector }: { game: Game; themeSelector: ReactNode }) {
@@ -69,8 +70,9 @@ export function Station({ game, themeSelector }: { game: Game; themeSelector: Re
               opacity="0.3"
             />
             {rooms.map((item) => {
-              const x = 80 + Math.sin(item.angle) * 51;
-              const y = 80 + Math.cos(item.angle) * 51;
+              const center = roomEntrance + item.depth / 2;
+              const x = 80 + Math.sin(item.angle) * center;
+              const y = 80 + Math.cos(item.angle) * center;
               return (
                 <g key={item.code}>
                   <path
@@ -80,10 +82,11 @@ export function Station({ game, themeSelector }: { game: Game; themeSelector: Re
                     opacity="0.3"
                   />
                   <rect
-                    x={x - 11}
-                    y={y - 11}
-                    width="22"
-                    height="22"
+                    x={x - item.width / 2}
+                    y={y - item.depth / 2}
+                    width={item.width}
+                    height={item.depth}
+                    transform={`rotate(${(-item.angle * 180) / Math.PI} ${x} ${y})`}
                     rx="3"
                     fill={state.room === item.name ? item.color : '#243e52'}
                     stroke={item.color}
